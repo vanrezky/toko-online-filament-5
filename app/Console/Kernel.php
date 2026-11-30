@@ -2,8 +2,10 @@
 
 namespace App\Console;
 
+use App\Console\Commands\BackupDatabase;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Console\Kernel as ConsoleKernel;
+use Illuminate\Support\Facades\Log;
 
 class Kernel extends ConsoleKernel
 {
@@ -39,6 +41,16 @@ class Kernel extends ConsoleKernel
             ->dailyAt('02:30')
             ->onOneServer()
             ->withoutOverlapping();
+
+        $schedule->command(BackupDatabase::class)
+            ->dailyAt('03:00')
+            ->timezone('Asia/Jakarta')
+            ->environments(['production'])
+            ->when(fn (): bool => (bool) config('backup.enabled'))
+            ->withoutOverlapping()
+            ->runInBackground()
+            ->onFailure(fn () => Log::channel('daily')
+                ->error('Scheduled database backup to r2_backup failed.'));
     }
 
     protected function commands(): void
