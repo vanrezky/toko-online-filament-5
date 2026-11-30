@@ -93,6 +93,7 @@
         "new_description": "Add a new address for shipping",
         "edit_description": "Update your address information",
         "choose": "Choose Address",
+        "change": "Change Address",
         "add": "Add Address",
         "edit": "Edit address",
         "fields": {

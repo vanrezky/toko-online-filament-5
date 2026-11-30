@@ -884,6 +884,7 @@
             "no_default": "Belum ada alamat default",
             "empty": "Belum ada alamat tersimpan",
             "choose": "Pilih Alamat",
+            "change": "Ubah Alamat",
             "add": "Tambah Alamat",
             "edit": "Edit alamat",
             "delete": "Hapus alamat",

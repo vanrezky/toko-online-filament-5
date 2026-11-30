@@ -540,60 +540,56 @@ const applyVoucher = async () => {
                 <div class="order-1 flex min-w-0 flex-col gap-4 lg:order-1 lg:col-span-8">
                     <!-- Shipping Address Section -->
                     <Card as="section" class="order-1 rounded-2xl p-4 sm:p-5 md:p-6">
-                        <div class="flex items-start justify-between gap-3">
-                            <div class="flex items-center gap-3">
-                                <span
-                                    class="bg-primary text-primary-foreground flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sm font-bold"
-                                    >1</span
-                                >
-                                <div>
-                                    <h2 class="text-foreground text-base font-bold sm:text-lg">{{ t("labels.checkout.shipping_address") }}</h2>
-                                    <p class="text-muted-foreground mt-0.5 text-xs">{{ t("labels.address.description") }}</p>
-                                </div>
-                            </div>
-                            <Button
-                                v-if="!isPickupOnlySelection"
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                :icon="MapPin"
-                                class="shrink-0"
-                                aria-haspopup="dialog"
-                                @click="addressDialog.showModal()"
+                        <div class="flex items-center gap-3">
+                            <span
+                                class="bg-primary text-primary-foreground flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sm font-bold"
+                                >1</span
                             >
-                                {{ t("labels.address.choose") }}
-                            </Button>
+                            <h2 class="text-foreground text-base font-bold sm:text-lg">{{ t("labels.checkout.shipping_address") }}</h2>
                         </div>
 
                         <div
                             v-if="isPickupOnlySelection"
-                            class="border-primary/20 bg-primary/5 text-foreground mt-5 flex items-start gap-3 rounded-xl border p-4 text-sm leading-relaxed"
+                            class="border-primary/20 bg-primary/5 text-foreground mt-4 flex items-start gap-3 rounded-xl border p-4 text-sm leading-relaxed"
                         >
                             <Store class="text-primary mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
                             {{ t("labels.checkout.pickup_no_address_required") }}
                         </div>
-
-
-                        <div v-else-if="selectedAddress" class="border-border bg-background mt-5 rounded-xl border p-4">
-                            <div class="flex items-start justify-between gap-3">
-                                <div class="min-w-0">
-                                    <h3 class="text-foreground text-sm font-bold">{{ selectedAddress.name }}</h3>
-                                    <p class="text-muted-foreground mt-0.5 text-xs">{{ selectedAddress.phone }}</p>
-                                </div>
-                                <span
-                                    v-if="selectedAddress.is_featured"
-                                    class="bg-primary text-primary-foreground shrink-0 rounded-full px-2 py-1 text-[10px] font-bold"
-                                >
-                                    {{ t("labels.address.default_badge") }}
+                        <button
+                            v-else
+                            type="button"
+                            class="group border-border hover:bg-secondary/50 focus-visible:ring-primary/50 mt-4 flex w-full cursor-pointer items-start gap-3 rounded-lg border-t px-2 py-3 text-left focus-visible:ring-2 focus-visible:outline-none sm:px-3"
+                            aria-haspopup="dialog"
+                            @click="addressDialog.showModal()"
+                        >
+                            <MapPin class="text-primary mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+                            <span class="min-w-0 flex-1">
+                                <template v-if="selectedAddress">
+                                    <span class="flex items-start justify-between gap-2">
+                                        <span class="text-foreground min-w-0 text-sm font-bold [overflow-wrap:anywhere]">
+                                            {{ selectedAddress.name }}
+                                        </span>
+                                        <span
+                                            v-if="selectedAddress.is_featured"
+                                            class="bg-primary text-primary-foreground shrink-0 rounded-full px-2 py-1 text-[10px] font-bold"
+                                        >
+                                            {{ t("labels.address.default_badge") }}
+                                        </span>
+                                    </span>
+                                    <span class="text-muted-foreground mt-0.5 block text-xs">{{ selectedAddress.phone }}</span>
+                                    <span class="text-foreground/80 mt-2 block text-sm leading-relaxed [overflow-wrap:anywhere]">
+                                        {{ selectedAddress.address }}<br />
+                                        {{ selectedAddress.village_name }}, {{ selectedAddress.sub_district_name }}, {{ selectedAddress.district_name }},
+                                        {{ selectedAddress.province_name }}, {{ selectedAddress.postal_code }}
+                                    </span>
+                                </template>
+                                <span v-else class="text-muted-foreground block text-sm">{{ t("labels.address.empty") }}</span>
+                                <span class="text-foreground mt-2 inline-flex items-center gap-1 text-sm font-semibold underline underline-offset-4 group-hover:no-underline">
+                                    {{ t(selectedAddress ? "labels.address.change" : "labels.address.choose") }}
+                                    <ChevronRight class="h-4 w-4 shrink-0" aria-hidden="true" />
                                 </span>
-                            </div>
-                            <p class="text-muted-foreground mt-3 text-xs leading-relaxed">
-                                {{ selectedAddress.address }}<br />
-                                {{ selectedAddress.village_name }}, {{ selectedAddress.sub_district_name }}, {{ selectedAddress.district_name }},
-                                {{ selectedAddress.province_name }}, {{ selectedAddress.postal_code }}
-                            </p>
-                        </div>
-                        <p v-else class="text-muted-foreground mt-5 text-sm">{{ t("labels.address.empty") }}</p>
+                            </span>
+                        </button>
                         <p v-if="form.errors.address_id && !isPickupOnlySelection" class="text-destructive mt-3 text-xs" role="alert">
                             {{ form.errors.address_id }}
                         </p>
