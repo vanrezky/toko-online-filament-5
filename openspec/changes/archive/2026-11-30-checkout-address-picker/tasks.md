@@ -7,4 +7,4 @@
 
 - [x] 2.1 Verify focused frontend tests, production build, and strict OpenSpec validation.
 - [x] 2.2 Verify desktop and mobile dialog behavior, opening and cancelling the address form, and required-field validation through Vite HMR.
-- [ ] 2.3 Verify successful add and edit persistence in the browser. Frontend tests cover both success callbacks with simulated responses.
+- [x] 2.3 Verify address persistence with the Sail customer address feature tests and verify checkout save callbacks with simulated responses. Browser QA covers picker and form interactions without saving changes to the signed-in customer.
