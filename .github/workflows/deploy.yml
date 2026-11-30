@@ -119,6 +119,11 @@ jobs:
           R2_BUCKET: ${{ vars.R2_BUCKET }}
           R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
           R2_URL: ${{ vars.R2_URL }}
+          BACKUP_ENABLED: ${{ vars.BACKUP_ENABLED || 'false' }}
+          R2_BACKUP_ACCESS_KEY_ID: ${{ secrets.R2_BACKUP_ACCESS_KEY_ID }}
+          R2_BACKUP_SECRET_ACCESS_KEY: ${{ secrets.R2_BACKUP_SECRET_ACCESS_KEY }}
+          R2_BACKUP_BUCKET: ${{ vars.R2_BACKUP_BUCKET }}
+          R2_BACKUP_ENDPOINT: ${{ vars.R2_BACKUP_ENDPOINT }}
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: ${{ vars.AWS_DEFAULT_REGION || 'us-east-1' }}
@@ -174,6 +179,16 @@ jobs:
               OCTANE_HOST MAIL_HOST MAIL_USERNAME MAIL_PASSWORD MAIL_FROM_ADDRESS
           )
 
+          if [[ "$BACKUP_ENABLED" == "true" ]]; then
+              required_keys+=(
+                  R2_BACKUP_ACCESS_KEY_ID R2_BACKUP_SECRET_ACCESS_KEY
+                  R2_BACKUP_BUCKET R2_BACKUP_ENDPOINT
+              )
+          elif [[ "$BACKUP_ENABLED" != "false" ]]; then
+              echo "BACKUP_ENABLED must be true or false" >&2
+              exit 1
+          fi
+
           all_keys=(
               APP_NAME APP_ENV APP_KEY APP_DEBUG APP_URL APP_TIMEZONE
               LOG_CHANNEL LOG_DEPRECATIONS_CHANNEL LOG_LEVEL LOG_STDERR_FORMATTER
@@ -191,6 +206,8 @@ jobs:
               MAIL_FROM_ADDRESS MAIL_FROM_NAME
               R2_UPLOAD_DISK R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_DEFAULT_REGION
               R2_BUCKET R2_ENDPOINT R2_URL
+              BACKUP_ENABLED R2_BACKUP_ACCESS_KEY_ID R2_BACKUP_SECRET_ACCESS_KEY
+              R2_BACKUP_BUCKET R2_BACKUP_ENDPOINT
               AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_DEFAULT_REGION AWS_BUCKET
               AWS_ENDPOINT AWS_URL AWS_USE_PATH_STYLE_ENDPOINT
               PUSHER_APP_ID PUSHER_APP_KEY PUSHER_APP_SECRET PUSHER_HOST PUSHER_PORT
