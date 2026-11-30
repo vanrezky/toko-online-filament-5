@@ -91,7 +91,20 @@
         "new_heading": "New Shipping Address",
         "edit_heading": "Edit Address",
         "new_description": "Add a new address for shipping",
-        "edit_description": "Update your address information"
+        "edit_description": "Update your address information",
+        "choose": "Choose Address",
+        "add": "Add Address",
+        "edit": "Edit address",
+        "fields": {
+            "name": "Recipient name",
+            "phone": "Phone number",
+            "address": "Full address",
+            "province": "Province",
+            "district": "City/District",
+            "sub_district": "Sub-district",
+            "village": "Village",
+            "postal_code": "Postal code"
+        }
     },
     "auth": {
         "welcome": "Welcome",
@@ -153,6 +166,7 @@
         "empty_description": "Start shopping and find your favorite products!"
     },
     "checkout": {
+        "pickup_no_address_required": "You selected store pickup. A shipping address is not required for this order.",
         "show_other_addresses": "View {count} other addresses",
         "heading": "Checkout",
         "description": "Review your order details before continuing to payment.",

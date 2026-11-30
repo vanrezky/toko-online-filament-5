@@ -1,6 +1,6 @@
 <script setup>
 import Button from "@frontend/components/UI/Button.vue";
-import { ref, computed, watch, onMounted } from "vue";
+import { ref, computed, watch, onMounted, nextTick } from "vue";
 import { useForm, Link, router } from "@inertiajs/vue3";
 import axios from "axios";
 import {
@@ -11,6 +11,7 @@ import {
     CreditCard,
     Edit3,
     Loader2,
+    MapPin,
     Plus,
     ShieldCheck,
     Store,
@@ -69,16 +70,12 @@ const isApplyingVoucher = ref(false);
 const voucherError = ref(null);
 const isProcessingOrder = ref(false);
 const shippingRequestGate = createLatestRequestGate();
-const isAddressModalOpen = ref(false);
+const addressDialog = ref(null);
+const addressDialogHeading = ref(null);
+const isAddressFormOpen = ref(false);
 const editingAddress = ref(null);
-const showAllAddresses = ref(false);
-const displayedAddresses = computed(() => {
-    const addresses = props.addresses || [];
-    const selected = addresses.find((address) => address.id === form.address_id);
-    const ordered = selected ? [selected, ...addresses.filter((address) => address.id !== selected.id)] : addresses;
-    return showAllAddresses.value ? ordered : ordered.slice(0, 2);
-});
-
+let existingAddressIds;
+const selectedAddress = computed(() => props.addresses?.find((address) => address.id === form.address_id));
 const selectedPaymentType = ref("full");
 const selectedInstallmentPlan = ref(null);
 const installmentCalculations = ref(null);
@@ -167,26 +164,41 @@ onMounted(() => {
     validateVouchers();
 });
 
-const openAddressModal = (address = null) => {
-    editingAddress.value = address;
-    isAddressModalOpen.value = true;
+const focusAddressDialogHeading = async () => {
+    await nextTick();
+    addressDialogHeading.value?.focus();
 };
 
-const closeAddressModal = () => {
-    isAddressModalOpen.value = false;
+const showAddressList = () => {
+    isAddressFormOpen.value = false;
     editingAddress.value = null;
+    if (addressDialog.value?.open) focusAddressDialogHeading();
+};
+
+const openAddressForm = (address = null) => {
+    editingAddress.value = address;
+    existingAddressIds = new Set(props.addresses?.map((item) => item.id));
+    isAddressFormOpen.value = true;
+    focusAddressDialogHeading();
+};
+
+const selectAddress = (address) => {
+    form.address_id = address.id;
+    addressDialog.value.close();
 };
 
 const addressSaved = (draft) => {
     const editedAddressId = editingAddress.value?.id || null;
-    closeAddressModal();
+    const previousIds = existingAddressIds;
+    if (!editedAddressId || form.address_id === editedAddressId) addressDialog.value.close();
+    showAddressList();
     router.reload({
         only: ["addresses"],
         onSuccess: (page) => {
             const address = (page.props.addresses || []).find((item) =>
                 editedAddressId
                     ? String(item.id) === String(editedAddressId)
-                    : item.name === draft.name && item.phone === draft.phone && item.address === draft.address,
+                    : !previousIds.has(item.id) && item.name === draft.name && item.phone === draft.phone && item.address === draft.address,
             );
             if (!address) return;
 
@@ -540,15 +552,16 @@ const applyVoucher = async () => {
                                 </div>
                             </div>
                             <Button
+                                v-if="!isPickupOnlySelection"
                                 type="button"
                                 variant="outline"
                                 size="sm"
-                                :icon="Plus"
-                                :aria-label="t('labels.address.add')"
+                                :icon="MapPin"
                                 class="shrink-0"
-                                @click="openAddressModal()"
+                                aria-haspopup="dialog"
+                                @click="addressDialog.showModal()"
                             >
-                                <span class="hidden whitespace-nowrap sm:inline">{{ t("labels.address.add") }}</span>
+                                {{ t("labels.address.choose") }}
                             </Button>
                         </div>
 
@@ -560,83 +573,27 @@ const applyVoucher = async () => {
                             {{ t("labels.checkout.pickup_no_address_required") }}
                         </div>
 
-                        <div
-                            v-else
-                            class="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2"
-                            role="radiogroup"
-                            :aria-label="t('labels.checkout.shipping_address')"
-                        >
-                            <div v-for="address in displayedAddresses" :key="address.id" class="relative min-w-0">
-                                <div
-                                    @click="form.address_id = address.id"
-                                    @keydown.enter="form.address_id = address.id"
-                                    @keydown.space.prevent="form.address_id = address.id"
-                                    role="radio"
-                                    tabindex="0"
-                                    :aria-checked="form.address_id === address.id"
-                                    class="focus-visible:ring-primary/30 min-w-0 cursor-pointer rounded-xl border p-4 pr-16 text-left transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
-                                    :class="
-                                        form.address_id === address.id
-                                            ? 'border-primary bg-primary/5 ring-primary/20 ring-1'
-                                            : 'border-border bg-background hover:border-primary/50 hover:bg-secondary/40'
-                                    "
-                                >
-                                    <div class="flex items-start gap-3">
-                                        <span
-                                            class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 transition-colors"
-                                            :class="
-                                                form.address_id === address.id
-                                                    ? 'border-primary bg-primary text-primary-foreground'
-                                                    : 'border-muted-foreground/50'
-                                            "
-                                        >
-                                            <Check v-if="form.address_id === address.id" class="h-3 w-3" stroke-width="3" aria-hidden="true" />
-                                        </span>
-                                        <div class="min-w-0 flex-1">
-                                            <h3 class="text-foreground text-sm font-bold">{{ address.name }}</h3>
-                                            <p class="text-muted-foreground mt-0.5 text-xs">{{ address.phone }}</p>
-                                        </div>
-                                        <span
-                                            v-if="address.is_featured"
-                                            class="bg-primary text-primary-foreground shrink-0 rounded-full px-2 py-1 text-[10px] font-bold"
-                                        >
-                                            {{ t("labels.address.default_badge") }}
-                                        </span>
-                                    </div>
-                                    <p class="text-muted-foreground mt-3 line-clamp-3 text-xs leading-relaxed">
-                                        {{ address.address }}<br />
-                                        {{ address.village_name }}, {{ address.sub_district_name }}, {{ address.district_name }},
-                                        {{ address.province_name }}, {{ address.postal_code }}
-                                    </p>
+
+                        <div v-else-if="selectedAddress" class="border-border bg-background mt-5 rounded-xl border p-4">
+                            <div class="flex items-start justify-between gap-3">
+                                <div class="min-w-0">
+                                    <h3 class="text-foreground text-sm font-bold">{{ selectedAddress.name }}</h3>
+                                    <p class="text-muted-foreground mt-0.5 text-xs">{{ selectedAddress.phone }}</p>
                                 </div>
-                                <Button
-                                    v-if="address.can_customer_manage"
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon"
-                                    :aria-label="t('labels.address.edit')"
-                                    class="absolute top-1/2 right-3 -translate-y-1/2"
-                                    @click.stop="openAddressModal(address)"
+                                <span
+                                    v-if="selectedAddress.is_featured"
+                                    class="bg-primary text-primary-foreground shrink-0 rounded-full px-2 py-1 text-[10px] font-bold"
                                 >
-                                    <Edit3 class="h-4 w-4" />
-                                </Button>
+                                    {{ t("labels.address.default_badge") }}
+                                </span>
                             </div>
+                            <p class="text-muted-foreground mt-3 text-xs leading-relaxed">
+                                {{ selectedAddress.address }}<br />
+                                {{ selectedAddress.village_name }}, {{ selectedAddress.sub_district_name }}, {{ selectedAddress.district_name }},
+                                {{ selectedAddress.province_name }}, {{ selectedAddress.postal_code }}
+                            </p>
                         </div>
-                        <Button
-                            v-if="addresses?.length > 1 && !isPickupOnlySelection"
-                            type="button"
-                            variant="outline"
-                            block
-                            class="bg-background mt-3 border-dashed text-xs"
-                            @click="showAllAddresses = !showAllAddresses"
-                        >
-                            {{
-                                showAllAddresses
-                                    ? t("labels.actions.show_less")
-                                    : t("labels.checkout.show_other_addresses", { count: addresses.length - displayedAddresses.length })
-                            }}
-                            <ChevronRight class="h-4 w-4" :class="showAllAddresses ? '-rotate-90' : 'rotate-90'" aria-hidden="true" />
-                        </Button>
+                        <p v-else class="text-muted-foreground mt-5 text-sm">{{ t("labels.address.empty") }}</p>
                         <p v-if="form.errors.address_id && !isPickupOnlySelection" class="text-destructive mt-3 text-xs" role="alert">
                             {{ form.errors.address_id }}
                         </p>
@@ -1256,40 +1213,102 @@ const applyVoucher = async () => {
                     </Card>
                 </aside>
             </div>
-            <div
-                v-if="isAddressModalOpen"
-                class="bg-foreground/50 fixed inset-0 z-50 flex items-end sm:items-center sm:justify-center sm:p-6"
-                role="presentation"
-                @click.self="closeAddressModal"
+            <dialog
+                ref="addressDialog"
+                class="bg-background backdrop:bg-foreground/50 fixed inset-x-0 top-auto bottom-0 m-0 max-h-[92dvh] w-full max-w-none overflow-y-auto rounded-t-2xl p-0 shadow-2xl sm:inset-0 sm:m-auto sm:max-w-2xl sm:rounded-2xl"
+                aria-labelledby="checkout-address-dialog-title"
+                @click.self="addressDialog.close()"
+                @close="showAddressList"
             >
-                <section
-                    class="bg-background max-h-[92vh] w-full overflow-y-auto rounded-t-2xl p-6 shadow-2xl sm:max-w-2xl sm:rounded-2xl md:p-8"
-                    role="dialog"
-                    aria-modal="true"
-                    :aria-label="t(editingAddress ? 'labels.address.edit_heading' : 'labels.address.new_heading')"
-                >
-                    <div class="border-border mb-6 flex items-start justify-between gap-4 border-b pb-4">
-                        <div>
-                            <h2 class="text-foreground text-lg font-bold">
-                                {{ t(editingAddress ? "labels.address.edit_heading" : "labels.address.new_heading") }}
-                            </h2>
-                            <p class="text-muted-foreground mt-1 text-sm">
-                                {{ t(editingAddress ? "labels.address.edit_description" : "labels.address.new_description") }}
-                            </p>
-                        </div>
-                        <Button type="button" variant="ghost" size="icon" :aria-label="t('labels.dialogs.cancel')" @click="closeAddressModal"
-                            ><X class="h-5 w-5"
-                        /></Button>
+                <div class="p-4 sm:p-6 md:p-8">
+                    <div class="border-border mb-4 flex items-start justify-between gap-3 border-b pb-4">
+                        <h2
+                            id="checkout-address-dialog-title"
+                            ref="addressDialogHeading"
+                            class="text-foreground text-lg font-bold"
+                            tabindex="-1"
+                            autofocus
+                        >
+                            {{ t(!isAddressFormOpen ? "labels.address.choose" : editingAddress ? "labels.address.edit_heading" : "labels.address.new_heading") }}
+                        </h2>
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            :aria-label="t('labels.dialogs.cancel')"
+                            @click="addressDialog.close()"
+                        >
+                            <X class="h-5 w-5" />
+                        </Button>
                     </div>
+
                     <AddressForm
+                        v-if="isAddressFormOpen"
                         :provinces="provinces"
                         :address="editingAddress"
                         :submit-label="editingAddress ? t('labels.actions.update') : undefined"
                         @saved="addressSaved"
-                        @cancel="closeAddressModal"
+                        @cancel="showAddressList"
                     />
-                </section>
-            </div>
+                    <template v-else>
+                        <ul v-if="addresses?.length" class="space-y-3">
+                            <li v-for="address in addresses" :key="address.id" class="relative">
+                                <button
+                                    type="button"
+                                    class="focus-visible:ring-primary/30 w-full rounded-xl border p-4 text-left transition-colors focus-visible:ring-2"
+                                    :class="form.address_id === address.id
+                                        ? 'border-primary bg-primary/5'
+                                        : 'border-border bg-background hover:border-primary/50'"
+                                    :aria-current="form.address_id === address.id ? 'true' : undefined"
+                                    @click="selectAddress(address)"
+                                >
+                                    <span class="flex items-start gap-3">
+                                        <span
+                                            class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2"
+                                            :class="form.address_id === address.id
+                                                ? 'border-primary bg-primary text-primary-foreground'
+                                                : 'border-muted-foreground/50'"
+                                        >
+                                            <Check v-if="form.address_id === address.id" class="h-3 w-3" stroke-width="3" aria-hidden="true" />
+                                        </span>
+                                        <span class="min-w-0 flex-1">
+                                            <span class="text-foreground block text-sm font-bold">{{ address.name }}</span>
+                                            <span class="text-muted-foreground mt-0.5 block text-xs">{{ address.phone }}</span>
+                                        </span>
+                                        <span
+                                            v-if="address.is_featured"
+                                            class="bg-primary text-primary-foreground shrink-0 rounded-full px-2 py-1 text-[10px] font-bold"
+                                        >
+                                            {{ t("labels.address.default_badge") }}
+                                        </span>
+                                    </span>
+                                    <span class="text-muted-foreground mt-3 block text-xs leading-relaxed" :class="{ 'pr-12': address.can_customer_manage }">
+                                        {{ address.address }}<br />
+                                        {{ address.village_name }}, {{ address.sub_district_name }}, {{ address.district_name }},
+                                        {{ address.province_name }}, {{ address.postal_code }}
+                                    </span>
+                                </button>
+                                <Button
+                                    v-if="address.can_customer_manage"
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    :aria-label="t('labels.address.edit')"
+                                    class="absolute right-3 bottom-3"
+                                    @click="openAddressForm(address)"
+                                >
+                                    <Edit3 class="h-4 w-4" />
+                                </Button>
+                            </li>
+                        </ul>
+                        <p v-else class="text-muted-foreground text-sm">{{ t("labels.address.empty") }}</p>
+
+                        <Button type="button" variant="outline" :icon="Plus" class="mt-4" @click="openAddressForm()">
+                            {{ t("labels.address.add") }}
+                        </Button>
+                    </template>
+                </div>
+            </dialog>
         </PageShell>
     </TemplateWrapper>
 </template>
