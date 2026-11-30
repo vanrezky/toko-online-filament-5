@@ -8,11 +8,15 @@ use App\Enums\TransactionBillingStatus;
 use App\Enums\TransactionStatus;
 use App\Models\Customer;
 use App\Models\Transaction;
+use App\Modules\Platform\Integration\Models\IntegrationLog;
 use App\Repositories\OrderRepository;
 use App\Services\Gateways\DTOs\PaymentResponse;
 use App\Services\Gateways\DTOs\PaymentStatus;
+use App\Services\Gateways\MidtransGateway;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 final class OrderService
 {
@@ -34,10 +38,87 @@ final class OrderService
 
     public function initiatePayment(Transaction $transaction): PaymentResponse
     {
-        return $this->paymentGatewayService->createPayment($transaction);
+        $unavailable = new PaymentResponse(false, null, null, __('messages.error.midtrans_resume_unavailable'));
+        $gateway = $this->paymentGatewayService->getActiveGateway();
+        if (! $gateway instanceof MidtransGateway || ! $gateway->isConfigured()) {
+            return $unavailable;
+        }
+
+        $observedOrderId = $transaction->midtransOrderId();
+        $lock = Cache::store('redis')->lock('midtrans-resume:'.$transaction->uuid, 90);
+        if (! $lock->get()) {
+            return $unavailable;
+        }
+
+        try {
+            $transaction->refresh();
+            if (! $this->canResumeMidtrans($transaction) || $observedOrderId !== $transaction->midtransOrderId()) {
+                return $unavailable;
+            }
+
+            $attempt = $transaction->midtransPaymentAttempts()->latest('id')->first()
+                ?? $transaction->midtransPaymentAttempts()->create([
+                    'order_id' => $transaction->uuid,
+                    'mode' => $gateway->mode(),
+                ]);
+
+            if ($attempt->mode !== $gateway->mode()) {
+                return $unavailable;
+            }
+
+            $attempt->update(['replacement_requested_at' => now()]);
+            $status = $this->synchronizePaymentStatus($transaction, resuming: true);
+            if ($status?->isSuccess()) {
+                return $transaction->refresh()->billing_status === TransactionBillingStatus::paid
+                    ? new PaymentResponse(false, null, null, __('messages.error.order_already_paid'))
+                    : $unavailable;
+            }
+
+            if (! $attempt->snap_token) {
+                $host = $gateway->mode() === 'production' ? 'app.midtrans.com' : 'app.sandbox.midtrans.com';
+                $log = IntegrationLog::query()
+                    ->whereMorphedTo('subject', $transaction)
+                    ->where('provider', 'midtrans')
+                    ->where('endpoint', 'Snap::getSnapToken')
+                    ->where('url', 'https://'.$host.'/snap/v1/transactions')
+                    ->where('status', IntegrationLog::STATUS_SUCCESS)
+                    ->where('request_body->transaction_details->order_id', $attempt->order_id)
+                    ->latest('id')->first();
+                $token = $log?->response_body['snap_token'] ?? null;
+                if (is_string($token) && filled($token) && $token !== '********') {
+                    $attempt->update(['snap_token' => $token]);
+                }
+            }
+
+            if (! $attempt->closed_at && ! $gateway->closeAttempt($transaction, $attempt)) {
+                $this->synchronizePaymentStatus($transaction, resuming: true);
+
+                return $unavailable;
+            }
+
+            $attempt->update(['closed_at' => now()]);
+            if (! $this->canResumeMidtrans($transaction->refresh())) {
+                return $unavailable;
+            }
+
+            $response = $gateway->createPayment($transaction, ['midtrans_order_id' => (string) Str::uuid()]);
+
+            return $response->success ? $response : $unavailable;
+        } finally {
+            $lock->release();
+        }
     }
 
-    public function synchronizePaymentStatus(Transaction $transaction): ?PaymentStatus
+    private function canResumeMidtrans(Transaction $transaction): bool
+    {
+        return $transaction->payment_method === 'midtrans'
+            && $transaction->payment_type === 'full'
+            && $transaction->billing_status === TransactionBillingStatus::pending
+            && $transaction->status === TransactionStatus::packed
+            && $transaction->timelimit?->utc()->gt(now('UTC')->addMinutes(5));
+    }
+
+    public function synchronizePaymentStatus(Transaction $transaction, bool $resuming = false): ?PaymentStatus
     {
         $billingStatus = $transaction->billing_status?->value ?? (string) $transaction->billing_status;
         $transactionStatus = $transaction->status?->value ?? (string) $transaction->status;
@@ -49,24 +130,16 @@ final class OrderService
             return null;
         }
 
-        $paymentStatus = $this->paymentGatewayService->getPaymentStatus((string) $transaction->uuid);
+        $orderId = $transaction->midtransOrderId();
+        $paymentStatus = $this->paymentGatewayService->getPaymentStatus($orderId);
 
-        $paymentResponse = $paymentStatus->metadata['payment_response'] ?? null;
-        if (is_array($paymentResponse)) {
-            $transaction->recordPaymentGatewayResponse(
-                'status',
-                $paymentStatus->metadata['payment_channel'] ?? null,
-                $paymentResponse,
-            );
-        }
-
-        if ($paymentStatus->transactionId !== (string) $transaction->uuid
+        if ($paymentStatus->transactionId !== $orderId
             || $paymentStatus->amount === null
             || (int) round($paymentStatus->amount) !== (int) round((float) $transaction->total_amount)) {
             return $paymentStatus;
         }
 
-        DB::transaction(function () use ($transaction, $paymentStatus): void {
+        DB::transaction(function () use ($transaction, $paymentStatus, $resuming, $orderId): void {
             $lockedTransaction = Transaction::query()
                 ->lockForUpdate()
                 ->find($transaction->getKey());
@@ -83,10 +156,25 @@ final class OrderService
                 return;
             }
 
+            if (! $paymentStatus->isSuccess() && $lockedTransaction->ignoresMidtransAttemptFailure($orderId) && ! $resuming) {
+                return;
+            }
+
+            $paymentResponse = $paymentStatus->metadata['payment_response'] ?? null;
+            if (is_array($paymentResponse)) {
+                $lockedTransaction->recordPaymentGatewayResponse(
+                    'status',
+                    $paymentStatus->metadata['payment_channel'] ?? null,
+                    $paymentResponse,
+                );
+            }
+
             if ($paymentStatus->status === 'success') {
                 $lockedTransaction->update([
                     'billing_status' => TransactionBillingStatus::paid->value,
                 ]);
+            } elseif ($resuming) {
+                return;
             } elseif ($paymentStatus->status === 'pending') {
                 $lockedTransaction->update([
                     'billing_status' => TransactionBillingStatus::pending->value,

@@ -89,9 +89,9 @@ final class OrderController extends Controller
                 ],
             ]);
         } catch (\Throwable $exception) {
-            return response()->json([
-                'error' => __('messages.error.payment_initiation_failed', ['message' => $exception->getMessage()]),
-            ], 500);
+            report($exception);
+
+            return response()->json(['error' => __('messages.error.midtrans_resume_unavailable')], 500);
         }
     }
 

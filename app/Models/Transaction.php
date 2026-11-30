@@ -11,6 +11,7 @@ use App\Services\EmailTemplateService;
 use App\Services\ProductStatsService;
 use App\Settings\GeneralSettings;
 use App\Traits\HasUuidTrait;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -152,6 +153,31 @@ class Transaction extends Model
     public function customer(): BelongsTo
     {
         return $this->belongsTo(Customer::class);
+    }
+
+    public function midtransPaymentAttempts(): HasMany
+    {
+        return $this->hasMany(MidtransPaymentAttempt::class);
+    }
+
+    public function midtransOrderId(): string
+    {
+        return $this->midtransPaymentAttempts()->latest('id')->value('order_id') ?? $this->uuid;
+    }
+
+    public static function forMidtransOrderId(string $orderId): Builder
+    {
+        return static::query()->where(function ($query) use ($orderId): void {
+            $query->where('uuid', $orderId)
+                ->orWhereHas('midtransPaymentAttempts', fn ($attempts) => $attempts->where('order_id', $orderId));
+        });
+    }
+
+    public function ignoresMidtransAttemptFailure(string $orderId): bool
+    {
+        return $this->midtransOrderId() !== $orderId
+            || $this->midtransPaymentAttempts()->where('order_id', $orderId)
+                ->whereNotNull('replacement_requested_at')->exists();
     }
 
     public function paymentResponses(): HasMany
