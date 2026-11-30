@@ -21,7 +21,7 @@ The backup SHALL contain only the primary database dump and SHALL be written to 
 #### Scenario: Successful database backup
 
 - **WHEN** the database dump and upload succeed
-- **THEN** a ZIP containing the database dump is available on `r2_backup`
+- **THEN** a ZIP containing the database dump is available at `<APP_NAME>/YYYY-MM-DD.zip` on `r2_backup`, using the Asia/Jakarta date
 
 #### Scenario: Failed backup
 

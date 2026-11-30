@@ -2,6 +2,7 @@
 
 namespace App\Console;
 
+use App\Console\Commands\BackupDatabase;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Console\Kernel as ConsoleKernel;
 use Illuminate\Support\Facades\Log;
@@ -41,7 +42,7 @@ class Kernel extends ConsoleKernel
             ->onOneServer()
             ->withoutOverlapping();
 
-        $schedule->command('backup:run --only-db --disable-notifications')
+        $schedule->command(BackupDatabase::class)
             ->dailyAt('03:00')
             ->timezone('Asia/Jakarta')
             ->environments(['production'])

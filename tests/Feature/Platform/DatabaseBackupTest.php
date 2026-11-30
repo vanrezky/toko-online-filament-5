@@ -20,10 +20,9 @@ class DatabaseBackupTest extends TestCase
     public function test_backup_is_due_at_three_in_jakarta_when_enabled_in_production(): void
     {
         $event = collect(app(Schedule::class)->events())
-            ->first(fn (Event $event): bool => str_contains($event->command ?? '', 'backup:run'));
+            ->first(fn (Event $event): bool => str_contains($event->command ?? '', 'backup:database'));
 
         $this->assertInstanceOf(Event::class, $event);
-        $this->assertStringContainsString('--only-db', $event->command);
         $this->assertTrue($event->withoutOverlapping);
         $this->assertTrue($event->runInBackground);
 
@@ -49,14 +48,14 @@ class DatabaseBackupTest extends TestCase
     {
         $disk = Storage::fake('r2_backup');
         $database = $this->createDummyDatabase();
+        $this->travelTo(now('UTC')->setDate(2026, 11, 29)->setTime(20, 0));
+        $expectedPath = config('backup.backup.name').'/2026-11-30.zip';
 
         try {
-            $this->artisan('backup:run', ['--disable-notifications' => true])->assertSuccessful();
-
-            $archives = $disk->allFiles();
-            $this->assertCount(1, $archives);
+            $this->artisan('backup:database')->assertSuccessful();
+            $this->assertSame([$expectedPath], $disk->allFiles());
             $archive = new ZipArchive;
-            $this->assertTrue($archive->open($disk->path($archives[0])));
+            $this->assertTrue($archive->open($disk->path($expectedPath)));
 
             try {
                 $this->assertSame(1, $archive->numFiles);
@@ -80,8 +79,7 @@ class DatabaseBackupTest extends TestCase
         $database = $this->createDummyDatabase();
 
         try {
-            $this->artisan('backup:run', ['--only-db' => true, '--disable-notifications' => true])
-                ->assertFailed();
+            $this->artisan('backup:database')->assertFailed();
             Exceptions::assertReported(BackupFailed::class);
             $this->assertSame([], $disk->allFiles());
         } finally {
