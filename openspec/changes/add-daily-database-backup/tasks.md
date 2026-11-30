@@ -6,5 +6,5 @@
 ## 2. Verification
 
 - [x] 2.1 Verify schedule eligibility, archive contents, and failure handling with Sail tests.
-- [ ] 2.2 Verify the production image and dump client.
+- [x] 2.2 Verify the production image and dump client.
 - [ ] 2.3 Verify upload and access denial against a dedicated R2 test bucket.
