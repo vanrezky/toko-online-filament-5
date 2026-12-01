@@ -242,7 +242,7 @@ class PayrollMonthlyBillingAggregationTest extends TestCase
             'shipping_cost' => 0,
             'cod' => false,
             'cod_fee' => 0,
-            'payment_method' => $paymentType === 'full' ? 'bayar_penuh' : 'cicilan',
+            'payment_method' => 'limit_kredit',
             'payment_type' => $paymentType,
             'billing_due_date' => null,
             'billing_status' => $paymentType === 'full' ? 'pending' : 'not_applicable',

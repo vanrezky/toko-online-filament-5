@@ -31,7 +31,7 @@ class TransactionCancellationService
             $oldValues = $transaction->only(['status', 'billing_status']);
             $transaction->disableLogging()->update([
                 'status' => TransactionStatus::cancelled->value,
-                'billing_status' => $transaction->payment_type === 'full'
+                'billing_status' => $transaction->payment_method === 'midtrans' || $transaction->isFullCreditPayment()
                     ? TransactionBillingStatus::cancelled->value
                     : TransactionBillingStatus::not_applicable->value,
             ]);
@@ -46,7 +46,7 @@ class TransactionCancellationService
             $this->flashsaleReservationService->release($transaction);
             $this->productInventoryService->release($transaction);
 
-            if ($transaction->payment_type === 'balance') {
+            if ($transaction->payment_method === 'saldo') {
                 $this->balanceService->refund($transaction);
             }
         });

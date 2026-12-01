@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'midtrans_channel_pending' => 'Awaiting payment selection',
+    'midtrans_order_ids' => 'Midtrans Order IDs (latest first)',
 
     'success' => [
         'saved' => 'Data saved successfully.',
@@ -37,6 +39,7 @@ return [
         'cart_empty' => 'Your cart is empty.',
         'address_no_village' => 'The selected address does not have village information.',
         'order_already_paid' => 'Order is already paid or cancelled.',
+        'midtrans_resume_unavailable' => 'The payment session could not be reopened. Check your order status and try again.',
         'payment_initiation_failed' => 'Failed to initiate payment: :message',
         'payment_start_failed' => 'Failed to start payment. Please try again.',
         'cart_not_found' => 'Cart not found.',

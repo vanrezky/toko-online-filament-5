@@ -15,11 +15,12 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\DB;
 
-class ExpireTransaction implements ShouldQueue, ShouldBeUnique
+class ExpireTransaction implements ShouldBeUnique, ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
     public int $tries = 5;
+
     public int $uniqueFor = 300;
 
     public function __construct(public string $transactionUuid) {}
@@ -38,13 +39,13 @@ class ExpireTransaction implements ShouldQueue, ShouldBeUnique
         }
 
         if (in_array($transaction->payment_method, ['midtrans', 'stripe', 'xendit'], true)) {
-            $provider = $gateway->getPaymentStatus($this->transactionUuid);
+            $provider = $gateway->getPaymentStatus($transaction->payment_method === 'midtrans' ? $transaction->midtransOrderId() : $this->transactionUuid);
 
             if ($provider->isSuccess()) {
                 return;
             }
 
-            if ($provider->status === 'unknown') {
+            if ($provider->status === 'unknown' || ($transaction->payment_method === 'midtrans' && $provider->isPending())) {
                 $this->release(60);
 
                 return;

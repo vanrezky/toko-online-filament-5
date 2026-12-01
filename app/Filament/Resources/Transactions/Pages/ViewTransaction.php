@@ -179,7 +179,7 @@ class ViewTransaction extends ViewRecord
     {
         $record = $this->getRecord();
 
-        if ($record->payment_type !== 'full') {
+        if (! $record->isFullCreditPayment()) {
             return [];
         }
 
@@ -339,7 +339,7 @@ class ViewTransaction extends ViewRecord
                                 TextEntry::make('billing_status')
                                     ->label('Status Tagihan')
                                     ->badge()
-                                    ->visible(fn (Transaction $record): bool => $record->payment_type === 'full')
+                                    ->visible(fn (Transaction $record): bool => $record->isFullCreditPayment() || $record->payment_method === 'midtrans')
                                     ->color(function (TransactionBillingStatus|string|null $state): string {
                                         if ($state instanceof TransactionBillingStatus) {
                                             return is_array($state->getColor()) ? 'gray' : (string) ($state->getColor() ?? 'gray');
@@ -554,14 +554,28 @@ class ViewTransaction extends ViewRecord
                             ->label(__('admin/transaction-resource.fields.payment_method'))
                             ->badge()
                             ->formatStateUsing(fn (?string $state): string => $state ? ucfirst(str_replace('_', ' ', $state)) : '-'),
+                        TextEntry::make('midtrans_order_ids')
+                            ->label(__('messages.midtrans_order_ids'))
+                            ->visible(fn (Transaction $record): bool => $record->payment_method === 'midtrans')
+                            ->state(fn (Transaction $record): array => $record->midtransPaymentAttempts()
+                                ->latest('id')->pluck('order_id')->all() ?: [$record->uuid])
+                            ->listWithLineBreaks()
+                            ->copyable()
+                            ->columnSpanFull(),
                         TextEntry::make('payment_type')
                             ->label(__('admin/transaction-resource.fields.payment_type'))
+                            ->placeholder(__('messages.midtrans_channel_pending'))
                             ->badge()
                             ->formatStateUsing(fn (?string $state): string => $state ? ucfirst(str_replace('_', ' ', $state)) : '-'),
                         TextEntry::make('billing_due_date')
                             ->label('Jatuh Tempo Tagihan')
                             ->date('d M Y')
-                            ->visible(fn (Transaction $record): bool => $record->payment_type === 'full')
+                            ->visible(fn (Transaction $record): bool => $record->isFullCreditPayment())
+                            ->placeholder(__('admin/transaction-resource.entries.not_set')),
+                        TextEntry::make('timelimit')
+                            ->label(__('admin/transaction-resource.entries.payment_deadline'))
+                            ->dateTime('d M Y, H:i')
+                            ->visible(fn (Transaction $record): bool => $record->payment_method === 'midtrans')
                             ->placeholder(__('admin/transaction-resource.entries.not_set')),
                         TextEntry::make('request_cancellation')
                             ->label(__('admin/transaction-resource.entries.cancellation_request'))

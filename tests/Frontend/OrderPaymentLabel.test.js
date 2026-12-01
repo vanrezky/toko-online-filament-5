@@ -7,6 +7,7 @@ import {
 
 const t = (key, params = {}) => {
     const labels = {
+        'labels.payment.channel_pending': 'Awaiting payment selection',
         'labels.payment.store_balance': 'Store Balance',
         'labels.payment.full': 'Pay in full from credit limit',
         'labels.payment.installment': 'Pay in installments from credit limit',
@@ -19,8 +20,9 @@ const t = (key, params = {}) => {
 };
 
 describe('order payment labels', () => {
-    it('shows store balance for a balance payment type', () => {
-        expect(getOrderPaymentLabel({ payment_type: 'balance' }, t)).toBe('Store Balance');
+    it('shows the selected Midtrans channel or pending selection', () => {
+        expect(getOrderPaymentLabel({ payment_method: 'midtrans', payment_type: 'bca_va' }, t)).toBe('Midtrans · BCA VA');
+        expect(getOrderPaymentLabel({ payment_method: 'midtrans', payment_type: null }, t)).toBe('Midtrans · Awaiting payment selection');
     });
 
     it('shows store balance for the persisted saldo payment method', () => {
@@ -28,7 +30,7 @@ describe('order payment labels', () => {
     });
 
     it('prioritizes a recognized payment type over a conflicting payment method', () => {
-        expect(getOrderPaymentLabel({ payment_type: 'full', payment_method: 'saldo' }, t)).toBe('Pay in full from credit limit');
+        expect(getOrderPaymentLabel({ payment_type: 'full', payment_method: 'saldo' }, t)).toBe('Store Balance');
     });
 
     it('keeps an installment label with its tenor', () => {

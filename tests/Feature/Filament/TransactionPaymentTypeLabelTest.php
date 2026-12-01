@@ -7,9 +7,9 @@ use Tests\TestCase;
 
 class TransactionPaymentTypeLabelTest extends TestCase
 {
-    public function test_balance_payment_type_has_a_store_balance_label(): void
+    public function test_full_saldo_payment_has_a_store_balance_label(): void
     {
-        $this->assertSame('Saldo Toko', TransactionResource::getPaymentTypeLabel('balance'));
+        $this->assertSame('Saldo Toko', TransactionResource::getPaymentTypeLabel('full', 'saldo'));
     }
 
     public function test_credit_limit_payment_types_keep_their_distinct_labels(): void
