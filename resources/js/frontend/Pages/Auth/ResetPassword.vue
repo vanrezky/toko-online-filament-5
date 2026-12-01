@@ -91,7 +91,7 @@ const submit = () => {
                             >
                                 <component :is="showPassword ? EyeOff : Eye" class="h-5 w-5" />
                             </Button>
-                        ></template>
+                        </template>
                     </FormInput>
                     <p v-if="form.errors.password" id="password-error" class="text-destructive text-xs" role="alert">{{ form.errors.password }}</p>
 
@@ -154,7 +154,7 @@ const submit = () => {
                             >
                                 <component :is="showConfirmPassword ? EyeOff : Eye" class="h-5 w-5" />
                             </Button>
-                        ></template>
+                        </template>
                     </FormInput>
                     <p v-if="form.errors.password_confirmation" id="password-confirmation-error" class="text-destructive text-xs" role="alert">
                         {{ form.errors.password_confirmation }}
