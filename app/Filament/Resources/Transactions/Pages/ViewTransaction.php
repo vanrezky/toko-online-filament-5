@@ -554,6 +554,14 @@ class ViewTransaction extends ViewRecord
                             ->label(__('admin/transaction-resource.fields.payment_method'))
                             ->badge()
                             ->formatStateUsing(fn (?string $state): string => $state ? ucfirst(str_replace('_', ' ', $state)) : '-'),
+                        TextEntry::make('midtrans_order_ids')
+                            ->label(__('messages.midtrans_order_ids'))
+                            ->visible(fn (Transaction $record): bool => $record->payment_method === 'midtrans')
+                            ->state(fn (Transaction $record): array => $record->midtransPaymentAttempts()
+                                ->latest('id')->pluck('order_id')->all() ?: [$record->uuid])
+                            ->listWithLineBreaks()
+                            ->copyable()
+                            ->columnSpanFull(),
                         TextEntry::make('payment_type')
                             ->label(__('admin/transaction-resource.fields.payment_type'))
                             ->badge()

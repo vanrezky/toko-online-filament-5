@@ -4,10 +4,12 @@ namespace Tests\Feature\Platform\Integration;
 
 use App\Enums\TransactionBillingStatus;
 use App\Enums\TransactionStatus;
+use App\Filament\Resources\Transactions\Pages\ViewTransaction;
 use App\Models\Customer;
 use App\Models\CustomerAddress;
 use App\Models\Product;
 use App\Models\Transaction;
+use App\Models\User;
 use App\Models\Warehouse;
 use App\Modules\Platform\Integration\Models\IntegrationLog;
 use App\Modules\Platform\Support\Correlation;
@@ -17,8 +19,11 @@ use App\Services\Gateways\MidtransGateway;
 use App\Services\PaymentGatewayService;
 use App\Settings\PaymentGatewaySettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use Livewire\Livewire;
 use Mockery;
 use Tests\TestCase;
 
@@ -52,7 +57,7 @@ class MidtransGatewayIntegrationLoggingTest extends TestCase
         $this->assertSame('POST', $log->method);
         $this->assertSame('Snap::getSnapToken', $log->endpoint);
         $this->assertSame(IntegrationLog::STATUS_SUCCESS, $log->status);
-        $this->assertSame(['snap_token' => 'snap-token-123'], $log->response_body);
+        $this->assertSame(['order_id' => $transaction->uuid], $log->response_body);
         $this->assertSame($transaction->uuid, $log->request_body['transaction_details']['order_id']);
         $this->assertSame(route('frontend.orders.payment-return', $transaction->uuid), $log->request_body['callbacks']['finish']);
         $this->assertSame(Transaction::class, $log->subject_type);
@@ -274,6 +279,210 @@ class MidtransGatewayIntegrationLoggingTest extends TestCase
         (new MidtransGateway($settings))->createPayment($transaction);
 
         $this->assertSame('abc-123-def', IntegrationLog::query()->sole()->correlation_id);
+    }
+
+    public function test_resume_cancels_unstarted_snap_and_logs_new_order_id(): void
+    {
+        $transaction = $this->createTransaction();
+        $attempt = $transaction->midtransPaymentAttempts()->create([
+            'order_id' => $transaction->uuid,
+            'mode' => 'sandbox',
+            'snap_token' => 'old-token',
+        ]);
+        $this->mockTransactionStatus()->shouldReceive('status')->with($attempt->order_id)
+            ->andThrow(new \Exception('Not found', 404));
+        Http::fake(['https://app.sandbox.midtrans.com/snap/v1/transactions/old-token/cancel' => Http::response([
+            'canceled_at' => now()->toIso8601String(),
+        ])]);
+        $this->mockSnapToken()->shouldReceive('getSnapToken')->once()->withArgs(
+            fn (array $payload): bool => $payload['transaction_details']['order_id'] !== $transaction->uuid,
+        )->andReturn('replacement-token');
+        $this->useMidtransGateway();
+
+        $this->actingAs($transaction->customer, 'customer')
+            ->postJson(route('frontend.orders.pay', $transaction->uuid))
+            ->assertOk()->assertJsonPath('payment.snap_token', 'replacement-token');
+
+        $replacement = $transaction->midtransPaymentAttempts()->latest('id')->firstOrFail();
+        $this->assertNotSame($transaction->uuid, $replacement->order_id);
+        $this->assertNotNull($attempt->fresh()->closed_at);
+        $this->assertSame('replacement-token', $replacement->snap_token);
+        $this->assertNotSame('replacement-token', $replacement->getRawOriginal('snap_token'));
+        $log = IntegrationLog::query()->where('endpoint', 'Snap::getSnapToken')->sole();
+        $this->assertSame($replacement->order_id, $log->request_body['transaction_details']['order_id']);
+        $this->assertSame($transaction->id, $log->subject_id);
+    }
+
+    public function test_resume_expires_pending_payment_and_keeps_failed_replacement_traceable(): void
+    {
+        $transaction = $this->createTransaction();
+        $previous = $transaction->midtransPaymentAttempts()->create([
+            'order_id' => $transaction->uuid,
+            'mode' => 'sandbox',
+        ]);
+        $status = $this->mockTransactionStatus();
+        $status->shouldReceive('status')->with($transaction->uuid)->andReturn(
+            (object) ['order_id' => $transaction->uuid, 'transaction_status' => 'pending', 'gross_amount' => $transaction->total_amount],
+            (object) ['order_id' => $transaction->uuid, 'transaction_status' => 'pending', 'gross_amount' => $transaction->total_amount],
+            (object) ['order_id' => $transaction->uuid, 'transaction_status' => 'expire', 'gross_amount' => $transaction->total_amount],
+        );
+        $status->shouldReceive('expire')->once()->with($transaction->uuid)->andReturn((object) ['status_code' => '200']);
+        $this->mockSnapToken()->shouldReceive('getSnapToken')->once()->andThrow(new \Exception('Timed out'));
+        $this->useMidtransGateway();
+
+        $this->actingAs($transaction->customer, 'customer')
+            ->postJson(route('frontend.orders.pay', $transaction->uuid))
+            ->assertBadRequest()->assertJsonPath('error', __('messages.error.midtrans_resume_unavailable'));
+
+        $replacement = $transaction->midtransPaymentAttempts()->latest('id')->firstOrFail();
+        $this->assertNotSame($transaction->uuid, $replacement->order_id);
+        $this->assertNotNull($previous->fresh()->closed_at);
+        $this->assertNull($replacement->closed_at);
+        $this->assertNull($replacement->snap_token);
+        $log = IntegrationLog::query()->where('endpoint', 'Snap::getSnapToken')->sole();
+        $this->assertSame($replacement->order_id, $log->request_body['transaction_details']['order_id']);
+        $this->assertSame(IntegrationLog::STATUS_FAILED, $log->status);
+
+        $status->shouldReceive('status')->with($replacement->order_id)->andThrow(new \Exception('Not found', 404));
+        $this->postJson(route('frontend.orders.pay', $transaction->uuid))->assertBadRequest();
+        $this->assertCount(2, $transaction->midtransPaymentAttempts);
+    }
+
+    public function test_resume_reconciles_a_successful_payment_without_rotating(): void
+    {
+        $transaction = $this->createTransaction();
+        $this->mockTransactionStatus()->shouldReceive('status')->once()->with($transaction->uuid)->andReturn((object) [
+            'order_id' => $transaction->uuid,
+            'transaction_status' => 'settlement',
+            'gross_amount' => $transaction->total_amount,
+        ]);
+        $this->mockSnapToken()->shouldNotReceive('getSnapToken');
+        $this->useMidtransGateway();
+
+        $this->actingAs($transaction->customer, 'customer')
+            ->postJson(route('frontend.orders.pay', $transaction->uuid))
+            ->assertBadRequest();
+
+        $this->assertSame(TransactionBillingStatus::paid, $transaction->fresh()->billing_status);
+        $this->assertSame($transaction->uuid, $transaction->midtransPaymentAttempts()->sole()->order_id);
+    }
+
+    public function test_resume_recovers_a_legacy_token_from_the_matching_integration_log(): void
+    {
+        $transaction = $this->createTransaction();
+        $snap = $this->mockSnapToken();
+        $snap->shouldReceive('getSnapToken')->once()->andReturn('legacy-token');
+        $snap->shouldReceive('getSnapToken')->once()->andReturn('new-token');
+        $this->useMidtransGateway();
+        $gateway = $this->app->make(PaymentGatewayService::class);
+        $this->assertTrue($gateway->createPayment($transaction)->success);
+        IntegrationLog::query()->where('endpoint', 'Snap::getSnapToken')->sole()
+            ->update(['response_body' => ['snap_token' => 'legacy-token']]);
+        $transaction->midtransPaymentAttempts()->delete();
+
+        $this->mockTransactionStatus()->shouldReceive('status')->with($transaction->uuid)
+            ->andThrow(new \Exception('Not found', 404));
+        Http::fake(['https://app.sandbox.midtrans.com/snap/v1/transactions/legacy-token/cancel' => Http::response([
+            'canceled_at' => now()->toIso8601String(),
+        ])]);
+
+        $this->actingAs($transaction->customer, 'customer')
+            ->postJson(route('frontend.orders.pay', $transaction->uuid))->assertOk();
+
+        $this->assertNotNull($transaction->midtransPaymentAttempts()->where('order_id', $transaction->uuid)->firstOrFail()->closed_at);
+        $this->assertNotSame($transaction->uuid, $transaction->midtransOrderId());
+    }
+
+    public function test_resume_without_proof_of_closure_does_not_create_another_attempt(): void
+    {
+        $transaction = $this->createTransaction();
+        $this->mockTransactionStatus()->shouldReceive('status')->with($transaction->uuid)
+            ->andThrow(new \Exception('Not found', 404));
+        $this->mockSnapToken()->shouldNotReceive('getSnapToken');
+        Http::fake();
+        $this->useMidtransGateway();
+
+        $this->actingAs($transaction->customer, 'customer')
+            ->postJson(route('frontend.orders.pay', $transaction->uuid))
+            ->assertBadRequest()->assertJsonPath('error', __('messages.error.midtrans_resume_unavailable'));
+
+        $this->assertSame($transaction->uuid, $transaction->midtransPaymentAttempts()->sole()->order_id);
+        Http::assertNothingSent();
+    }
+
+    public function test_held_resume_lock_prevents_a_second_attempt(): void
+    {
+        $transaction = $this->createTransaction();
+        $this->useMidtransGateway();
+        $this->mockSnapToken()->shouldNotReceive('getSnapToken');
+        $lock = Cache::store('redis')->lock('midtrans-resume:'.$transaction->uuid, 10);
+        $this->assertTrue($lock->get());
+
+        try {
+            $this->actingAs($transaction->customer, 'customer')
+                ->postJson(route('frontend.orders.pay', $transaction->uuid))
+                ->assertBadRequest();
+        } finally {
+            $lock->release();
+        }
+
+        $this->assertCount(0, $transaction->midtransPaymentAttempts);
+    }
+
+    public function test_old_expiry_webhook_does_not_cancel_order_with_a_replacement(): void
+    {
+        $transaction = $this->createTransaction();
+        $replacement = $transaction->midtransPaymentAttempts()->create([
+            'order_id' => (string) Str::uuid(),
+            'mode' => 'sandbox',
+        ]);
+        $this->useMidtransGateway();
+
+        foreach ([$transaction->uuid => 'expire', $replacement->order_id => 'settlement'] as $orderId => $status) {
+            $amount = (string) $transaction->total_amount;
+            $this->postJson(route('frontend.webhooks.payment', 'midtrans'), [
+                'order_id' => $orderId,
+                'status_code' => '200',
+                'gross_amount' => $amount,
+                'transaction_status' => $status,
+                'signature_key' => hash('sha512', $orderId.'200'.$amount.'SB-Mid-server-test-key'),
+            ])->assertOk();
+
+            $expected = $status === 'expire' ? TransactionBillingStatus::pending : TransactionBillingStatus::paid;
+            $this->assertSame($expected, $transaction->fresh()->billing_status);
+        }
+
+        $this->assertSame(
+            $transaction->id,
+            IntegrationLog::query()->where('request_body->order_id', $replacement->order_id)->sole()->subject_id,
+        );
+    }
+
+    public function test_filament_shows_the_current_and_historical_midtrans_order_ids(): void
+    {
+        $transaction = $this->createTransaction();
+        $transaction->midtransPaymentAttempts()->create([
+            'order_id' => $transaction->uuid,
+            'mode' => 'sandbox',
+        ]);
+        $replacement = $transaction->midtransPaymentAttempts()->create([
+            'order_id' => (string) Str::uuid(),
+            'mode' => 'sandbox',
+            'snap_token' => 'admin-must-not-see-this-token',
+        ]);
+        $this->actingAs(User::factory()->create(['is_super_user' => true]));
+
+        Livewire::test(ViewTransaction::class, ['record' => $transaction->getRouteKey()])
+            ->assertSeeInOrder([__('messages.midtrans_order_ids'), $replacement->order_id, $transaction->uuid])
+            ->assertDontSee('admin-must-not-see-this-token');
+    }
+
+    private function useMidtransGateway(): void
+    {
+        $settings = $this->mockSettings();
+        $settings->active_gateway = 'midtrans';
+        $settings->shouldReceive('isActiveAndConfigured')->with('midtrans')->andReturn(true);
+        $this->app->instance(PaymentGatewaySettings::class, $settings);
     }
 
     private function mockSnapToken(?string $token = null): Mockery\LegacyMockInterface
