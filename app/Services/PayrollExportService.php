@@ -42,7 +42,7 @@ class PayrollExportService
 
         return Excel::download(
             new PayrollDeductionExport($month, $year, $data),
-            "potongan-gaji-{$this->getMonthName($month)}-" . substr($year, -2) . ".xlsx"
+            "potongan-gaji-{$this->getMonthName($month)}-".substr($year, -2).'.xlsx'
         );
     }
 
@@ -197,6 +197,7 @@ class PayrollExportService
         $duePeriod = $this->resolveDuePeriod($month, $year);
 
         $query = Transaction::with(['customer.customerLevel'])
+            ->where('payment_method', 'limit_kredit')
             ->where('payment_type', 'full')
             ->where('status', 'completed')
             ->whereIn('billing_status', ['pending', 'submitted', 'failed'])

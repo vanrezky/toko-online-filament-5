@@ -18,8 +18,9 @@ class PaymentWebhookController extends Controller
 {
     public function __invoke(Request $request, string $gateway, PaymentGatewayService $paymentGatewayService, IntegrationLogService $integrationLogService)
     {
-        $subject = $gateway === 'midtrans'
-            ? Transaction::query()->where('uuid', $request->input('order_id'))->first()
+        $orderId = $request->input('order_id');
+        $subject = $gateway === 'midtrans' && is_string($orderId)
+            ? Transaction::forMidtransOrderId($orderId)->first()
             : null;
         $integrationLog = $integrationLogService->start([
             'direction' => IntegrationLog::DIRECTION_INBOUND,
@@ -59,9 +60,8 @@ class PaymentWebhookController extends Controller
             }
 
             $outcome = DB::transaction(function () use ($result, $gateway) {
-                $transaction = Transaction::query()
+                $transaction = Transaction::forMidtransOrderId($result->transactionId)
                     ->with(['products', 'vouchers'])
-                    ->where('uuid', $result->transactionId)
                     ->lockForUpdate()
                     ->first();
 
@@ -71,6 +71,10 @@ class PaymentWebhookController extends Controller
 
                 if ((int) round($transaction->total_amount) !== (int) ($result->metadata['gross_amount'] ?? -1)) {
                     return 'amount_mismatch';
+                }
+
+                if ($result->status !== 'success' && $transaction->ignoresMidtransAttemptFailure($result->transactionId)) {
+                    return 'noop';
                 }
 
                 $paymentResponse = $result->metadata['payment_response'] ?? null;
@@ -94,9 +98,14 @@ class PaymentWebhookController extends Controller
                     if (($result->metadata['status_code'] ?? '') !== '200' || ! in_array($fraudStatus, ['accept', ''], true)) {
                         return 'rejected';
                     }
+                    $transaction->recordMidtransChannel($result->metadata['payment_channel'] ?? null);
                     $transaction->update(['billing_status' => TransactionBillingStatus::paid->value]);
 
                     return 'paid';
+                }
+
+                if (in_array($result->status, ['pending', 'failed'], true)) {
+                    $transaction->recordMidtransChannel($result->metadata['payment_channel'] ?? null);
                 }
 
                 if ($result->status === 'pending') {

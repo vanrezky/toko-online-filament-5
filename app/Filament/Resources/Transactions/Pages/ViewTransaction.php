@@ -12,12 +12,13 @@ use App\Modules\TransactionReceipt\Services\TransactionReceiptService;
 use Exception;
 use Filament\Actions\Action;
 use Filament\Actions\EditAction;
-use Filament\Infolists\Components\IconEntry;
 use Filament\Infolists\Components\ImageEntry;
 use Filament\Infolists\Components\RepeatableEntry;
+use Filament\Infolists\Components\RepeatableEntry\TableColumn;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
+use Filament\Schemas\Components\Flex;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
@@ -179,7 +180,7 @@ class ViewTransaction extends ViewRecord
     {
         $record = $this->getRecord();
 
-        if ($record->payment_type !== 'full') {
+        if (! $record->isFullCreditPayment()) {
             return [];
         }
 
@@ -307,10 +308,10 @@ class ViewTransaction extends ViewRecord
                                     ->label(__('admin/transaction-resource.entries.completed_date'))
                                     ->dateTime('d M Y, H:i')
                                     ->placeholder(__('admin/transaction-resource.entries.not_completed_yet')),
-                                // TextEntry::make('timelimit')
-                                //     ->label(__('admin/transaction-resource.entries.payment_deadline'))
-                                //     ->dateTime('d M Y, H:i')
-                                //     ->placeholder(__('admin/transaction-resource.entries.not_set')),
+                                TextEntry::make('notes')
+                                    ->label(__('admin/transaction-resource.entries.notes'))
+                                    ->placeholder(__('admin/transaction-resource.entries.no_notes'))
+                                    ->columnSpanFull(),
                             ])->columns(2),
 
                         Section::make(__('admin/transaction-resource.sections.order_summary'))
@@ -339,7 +340,7 @@ class ViewTransaction extends ViewRecord
                                 TextEntry::make('billing_status')
                                     ->label('Status Tagihan')
                                     ->badge()
-                                    ->visible(fn (Transaction $record): bool => $record->payment_type === 'full')
+                                    ->visible(fn (Transaction $record): bool => $record->isFullCreditPayment() || $record->payment_method === 'midtrans')
                                     ->color(function (TransactionBillingStatus|string|null $state): string {
                                         if ($state instanceof TransactionBillingStatus) {
                                             return is_array($state->getColor()) ? 'gray' : (string) ($state->getColor() ?? 'gray');
@@ -371,122 +372,104 @@ class ViewTransaction extends ViewRecord
                             ])->columns(2),
                     ]),
 
-                Section::make(__('admin/transaction-resource.sections.customer_information'))
-                    ->icon('heroicon-o-user')
-                    ->schema([
-                        TextEntry::make('customer.full_name')
-                            ->label(__('admin/transaction-resource.entries.name'))
-                            ->icon('heroicon-o-user')
-                            ->iconColor('primary'),
-                        TextEntry::make('customer.email')
-                            ->label(__('admin/transaction-resource.entries.email'))
-                            ->icon('heroicon-o-envelope')
-                            ->iconColor('primary'),
-                        TextEntry::make('customer.phone')
-                            ->label(__('admin/transaction-resource.entries.phone'))
-                            ->icon('heroicon-o-phone')
-                            ->iconColor('primary'),
-                        TextEntry::make('address.full_address')
-                            ->label(__('admin/transaction-resource.entries.shipping_address'))
-                            ->icon('heroicon-o-map-pin')
-                            ->iconColor('primary')
-                            ->visible(function (Transaction $record): bool {
-                                $details = $record->shippingDetails;
+                Grid::make(['lg' => 2])->schema([
+                    Section::make(__('admin/transaction-resource.sections.products'))
+                        ->icon('heroicon-o-shopping-cart')
+                        ->schema([
+                            RepeatableEntry::make('products')
+                                ->hiddenLabel()
+                                ->extraAttributes(['class' => 'transaction-product-list'])
+                                ->table([
+                                    TableColumn::make(__('admin/transaction-resource.entries.product')),
+                                    TableColumn::make('Variant'),
+                                    TableColumn::make('Qty'),
+                                    TableColumn::make(__('admin/transaction-resource.entries.price')),
+                                ])
+                                ->schema([
+                                    Flex::make([
+                                        ImageEntry::make('product_snapshot.featured_image_url')
+                                            ->hiddenLabel()
+                                            ->defaultImageUrl(asset('images/placeholders/product-snapshot.svg'))
+                                            ->width(40)
+                                            ->height(40)
+                                            ->extraImgAttributes([
+                                                'alt' => '',
+                                                'loading' => 'lazy',
+                                                'class' => 'rounded object-cover',
+                                            ])
+                                            ->grow(false),
+                                        TextEntry::make('display_product_name')
+                                            ->label(__('admin/transaction-resource.entries.product'))
+                                            ->hiddenLabel()
+                                            ->wrap(),
+                                    ])->dense()->verticalAlignment('center'),
+                                    TextEntry::make('display_variant_name')
+                                        ->label('Variant')
+                                        ->placeholder('-'),
+                                    TextEntry::make('quantity')
+                                        ->label('Qty'),
+                                    TextEntry::make('price')
+                                        ->label(__('admin/transaction-resource.entries.price'))
+                                        ->money('IDR'),
+                                ]),
+                        ]),
 
-                                if ($details->isEmpty()) {
-                                    return false;
-                                }
+                    Section::make(__('admin/transaction-resource.sections.customer_information'))
+                        ->icon('heroicon-o-user')
+                        ->schema([
+                            TextEntry::make('customer.full_name')
+                                ->label(__('admin/transaction-resource.entries.name').':')
+                                ->icon('heroicon-o-user')
+                                ->iconColor('primary'),
+                            TextEntry::make('customer.email')
+                                ->label(__('admin/transaction-resource.entries.email').':')
+                                ->icon('heroicon-o-envelope')
+                                ->iconColor('primary'),
+                            TextEntry::make('customer.phone')
+                                ->label(__('admin/transaction-resource.entries.phone').':')
+                                ->icon('heroicon-o-phone')
+                                ->iconColor('primary'),
+                            TextEntry::make('address.full_address')
+                                ->label(__('admin/transaction-resource.entries.shipping_address').':')
+                                ->icon('heroicon-o-map-pin')
+                                ->iconColor('primary')
+                                ->visible(function (Transaction $record): bool {
+                                    $details = $record->shippingDetails;
 
-                                return ! $details->every(
-                                    fn ($detail) => strtolower((string) $detail->courier_code) === CourierCode::PICKUP->value
-                                );
-                            })
-                            ->getStateUsing(function (Transaction $record): string {
-                                $details = $record->shippingDetails;
+                                    if ($details->isEmpty()) {
+                                        return false;
+                                    }
 
-                                if ($details->isNotEmpty() && $details->every(fn ($detail) => strtolower((string) $detail->courier_code) === CourierCode::PICKUP->value)) {
-                                    return __('admin/transaction-resource.columns.pickup_no_address');
-                                }
+                                    return ! $details->every(
+                                        fn ($detail) => strtolower((string) $detail->courier_code) === CourierCode::PICKUP->value
+                                    );
+                                })
+                                ->getStateUsing(function (Transaction $record): string {
+                                    $details = $record->shippingDetails;
 
-                                if (! $record->address) {
-                                    return __('admin/transaction-resource.entries.not_set');
-                                }
+                                    if ($details->isNotEmpty() && $details->every(fn ($detail) => strtolower((string) $detail->courier_code) === CourierCode::PICKUP->value)) {
+                                        return __('admin/transaction-resource.columns.pickup_no_address');
+                                    }
 
-                                return implode(', ', array_filter([
-                                    $record->address->address,
-                                    $record->address->village?->name,
-                                    $record->address->subDistrict?->name,
-                                    $record->address->district?->name,
-                                    $record->address->province?->name,
-                                    $record->address->postal_code,
-                                ]));
-                            }),
-                    ])
-                    ->columns(2),
+                                    if (! $record->address) {
+                                        return __('admin/transaction-resource.entries.not_set');
+                                    }
 
-                Section::make(__('admin/transaction-resource.sections.products'))
-                    ->icon('heroicon-o-shopping-cart')
-                    ->description(fn (Transaction $record) => $record->total_items.' '.strtolower(__('admin/transaction-resource.columns.items')))
-                    ->schema([
-                        RepeatableEntry::make('products')
-                            ->schema([
-                                ImageEntry::make('product_snapshot.featured_image_url')
-                                    ->label('Gambar')
-                                    ->defaultImageUrl(asset('images/placeholders/product-snapshot.svg'))
-                                    ->extraImgAttributes([
-                                        'alt' => 'Product snapshot image',
-                                        'loading' => 'lazy',
-                                        'class' => 'w-24 rounded-lg border border-gray-200 object-cover dark:border-white/10',
-                                    ]),
-                                TextEntry::make('display_product_name')
-                                    ->label(__('admin/transaction-resource.entries.product')),
-                                TextEntry::make('display_variant_name')
-                                    ->label('Variant')
-                                    ->placeholder('-'),
-                                TextEntry::make('quantity')
-                                    ->label(__('admin/transaction-resource.entries.qty')),
-                                TextEntry::make('price')
-                                    ->label(__('admin/transaction-resource.entries.price'))
-                                    ->money('IDR'),
-                                TextEntry::make('discount')
-                                    ->label(__('admin/transaction-resource.entries.discount'))
-                                    ->money('IDR')
-                                    ->color('danger'),
-                                TextEntry::make('subtotal')
-                                    ->label(__('admin/transaction-resource.entries.subtotal'))
-                                    ->money('IDR')
-                                    ->weight('bold'),
-                                IconEntry::make('is_digital')
-                                    ->label(__('admin/transaction-resource.entries.digital'))
-                                    ->boolean()
-                                    ->trueIcon('heroicon-m-cloud-arrow-down')
-                                    ->falseIcon(null)
-                                    ->trueColor('info'),
-                            ])->columns(8),
-                    ]),
+                                    return implode(', ', array_filter([
+                                        $record->address->address,
+                                        $record->address->village?->name,
+                                        $record->address->subDistrict?->name,
+                                        $record->address->district?->name,
+                                        $record->address->province?->name,
+                                        $record->address->postal_code,
+                                    ]));
+                                }),
+                        ])->inlineLabel(),
+                ]),
 
                 Section::make(__('admin/transaction-resource.sections.shipping_information'))
                     ->icon('heroicon-o-truck')
                     ->schema([
-                        TextEntry::make('shipping_method')
-                            ->label(__('admin/transaction-resource.entries.courier'))
-                            ->getStateUsing(function (Transaction $record): string {
-                                $details = $record->shippingDetails;
-
-                                if ($details->isEmpty()) {
-                                    return __('admin/transaction-resource.entries.not_set');
-                                }
-
-                                if ($details->every(fn ($detail) => strtolower((string) $detail->courier_code) === CourierCode::PICKUP->value)) {
-                                    return __('admin/transaction-resource.columns.pickup_only');
-                                }
-
-                                return $details
-                                    ->pluck('courier_name')
-                                    ->filter()
-                                    ->unique()
-                                    ->implode(', ');
-                            }),
                         TextEntry::make('receipt_code')
                             ->label(__('admin/transaction-resource.entries.receipt_code'))
                             ->copyable()
@@ -494,31 +477,68 @@ class ViewTransaction extends ViewRecord
                         TextEntry::make('weight')
                             ->label(__('admin/transaction-resource.entries.weight'))
                             ->suffix(' gram'),
-                        RepeatableEntry::make('shippingDetails')
-                            ->label(__('admin/transaction-resource.sections.shipping_information'))
+                        RepeatableEntry::make('warehouse_shipments')
+                            ->hiddenLabel()
+                            ->state(function (Transaction $record): array {
+                                $productsByWarehouse = $record->products->groupBy('warehouse_id');
+
+                                return $record->shippingDetails
+                                    ->groupBy('warehouse_id')
+                                    ->map(fn ($shipments, $warehouseId): array => [
+                                        'warehouse' => $shipments->first()->warehouse?->name,
+                                        'shipments' => $shipments->values()->all(),
+                                        'products' => $productsByWarehouse->get($warehouseId)?->values()->all() ?? [],
+                                    ])
+                                    ->values()
+                                    ->all();
+                            })
+                            ->placeholder(__('admin/transaction-resource.entries.not_set'))
                             ->schema([
-                                TextEntry::make('warehouse.name')
+                                TextEntry::make('warehouse')
                                     ->label(__('admin/transaction-resource.entries.warehouse'))
+                                    ->weight('bold')
                                     ->placeholder(__('admin/transaction-resource.entries.not_set')),
-                                TextEntry::make('courier_name')
-                                    ->label(__('admin/transaction-resource.entries.courier')),
-                                TextEntry::make('courier_code')
-                                    ->label(__('admin/transaction-resource.entries.code'))
-                                    ->badge(),
-                                TextEntry::make('price')
-                                    ->label(__('admin/transaction-resource.entries.shipping_cost'))
-                                    ->money('IDR'),
-                                TextEntry::make('weight')
-                                    ->label(__('admin/transaction-resource.entries.weight'))
-                                    ->suffix(' gram'),
-                                TextEntry::make('estimation')
-                                    ->label(__('admin/transaction-resource.entries.estimation'))
-                                    ->placeholder(__('admin/transaction-resource.entries.not_set')),
+                                RepeatableEntry::make('shipments')
+                                    ->hiddenLabel()
+                                    ->schema([
+                                        TextEntry::make('courier_name')
+                                            ->label(__('admin/transaction-resource.entries.courier')),
+                                        TextEntry::make('courier_code')
+                                            ->label(__('admin/transaction-resource.entries.code'))
+                                            ->badge(),
+                                        TextEntry::make('price')
+                                            ->label(__('admin/transaction-resource.entries.shipping_cost'))
+                                            ->money('IDR'),
+                                        TextEntry::make('weight')
+                                            ->label(__('admin/transaction-resource.entries.weight'))
+                                            ->suffix(' gram'),
+                                        TextEntry::make('estimation')
+                                            ->label(__('admin/transaction-resource.entries.estimation'))
+                                            ->placeholder(__('admin/transaction-resource.entries.not_set')),
+                                    ])
+                                    ->columns(['sm' => 2, 'lg' => 5])
+                                    ->contained(false),
+                                RepeatableEntry::make('products')
+                                    ->label(__('admin/transaction-resource.sections.products'))
+                                    ->placeholder(__('admin/transaction-resource.entries.not_set'))
+                                    ->table([
+                                        TableColumn::make(__('admin/transaction-resource.entries.product')),
+                                        TableColumn::make('Variant'),
+                                        TableColumn::make('Qty'),
+                                    ])
+                                    ->schema([
+                                        TextEntry::make('display_product_name')
+                                            ->label(__('admin/transaction-resource.entries.product'))
+                                            ->wrap(),
+                                        TextEntry::make('display_variant_name')
+                                            ->label('Variant')
+                                            ->placeholder('-'),
+                                        TextEntry::make('quantity')
+                                            ->label('Qty'),
+                                    ]),
                             ])
-                            ->columns(6)
-                            ->columnSpanFull()
-                            ->contained(false),
-                    ])->columns(3),
+                            ->columnSpanFull(),
+                    ])->columns(2),
 
                 Section::make(__('admin/transaction-resource.sections.vouchers_applied'))
                     ->icon('heroicon-o-ticket')
@@ -554,22 +574,34 @@ class ViewTransaction extends ViewRecord
                             ->label(__('admin/transaction-resource.fields.payment_method'))
                             ->badge()
                             ->formatStateUsing(fn (?string $state): string => $state ? ucfirst(str_replace('_', ' ', $state)) : '-'),
+                        TextEntry::make('midtrans_order_ids')
+                            ->label(__('messages.midtrans_order_ids'))
+                            ->visible(fn (Transaction $record): bool => $record->payment_method === 'midtrans')
+                            ->state(fn (Transaction $record): array => $record->midtransPaymentAttempts()
+                                ->latest('id')->pluck('order_id')->all() ?: [$record->uuid])
+                            ->listWithLineBreaks()
+                            ->copyable()
+                            ->columnSpanFull(),
                         TextEntry::make('payment_type')
                             ->label(__('admin/transaction-resource.fields.payment_type'))
+                            ->placeholder(__('messages.midtrans_channel_pending'))
                             ->badge()
                             ->formatStateUsing(fn (?string $state): string => $state ? ucfirst(str_replace('_', ' ', $state)) : '-'),
                         TextEntry::make('billing_due_date')
                             ->label('Jatuh Tempo Tagihan')
                             ->date('d M Y')
-                            ->visible(fn (Transaction $record): bool => $record->payment_type === 'full')
+                            ->visible(fn (Transaction $record): bool => $record->isFullCreditPayment())
+                            ->placeholder(__('admin/transaction-resource.entries.not_set')),
+                        TextEntry::make('timelimit')
+                            ->label(__('admin/transaction-resource.entries.payment_deadline'))
+                            ->dateTime('d M Y, H:i')
+                            ->visible(fn (Transaction $record): bool => $record->payment_method === 'midtrans')
                             ->placeholder(__('admin/transaction-resource.entries.not_set')),
                         TextEntry::make('request_cancellation')
                             ->label(__('admin/transaction-resource.entries.cancellation_request'))
                             ->formatStateUsing(fn (bool $state) => $state ? __('Yes') : __('No'))
                             ->color(fn (bool $state) => $state ? 'danger' : 'gray'),
-                        TextEntry::make('notes')
-                            ->label(__('admin/transaction-resource.entries.notes'))
-                            ->placeholder(__('admin/transaction-resource.entries.no_notes')),
+
                     ])->columns(2),
 
                 Section::make('Informasi Cicilan')

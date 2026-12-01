@@ -27,9 +27,9 @@ const ORDER_BILLING_STATUS_CONFIG = {
 
 export const getOrderPaymentLabel = (order, t) => {
     if (order.payment_method === 'midtrans') {
-        return 'Midtrans';
+        return order.payment_type ? `Midtrans · ${order.payment_type.replaceAll('_', ' ').toUpperCase()}` : `Midtrans · ${t('labels.payment.channel_pending')}`;
     }
-    if (order.payment_type === 'balance') {
+    if (order.payment_method === 'saldo') {
         return t('labels.payment.store_balance');
     }
 
@@ -39,10 +39,6 @@ export const getOrderPaymentLabel = (order, t) => {
         }
 
         return t('labels.payment.installment');
-    }
-
-    if (! ['full', 'installment', 'balance'].includes(order.payment_type) && order.payment_method === 'saldo') {
-        return t('labels.payment.store_balance');
     }
 
     return t('labels.payment.full');

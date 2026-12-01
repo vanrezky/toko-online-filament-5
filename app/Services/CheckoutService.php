@@ -84,7 +84,7 @@ final class CheckoutService
             'cartItemIds' => $cartItemUuids,
             'addresses' => $addresses,
             'provinces' => $this->regionalService->getProvinces()->map(
-                fn($province): array => ['id' => (int) $province->id, 'name' => (string) $province->name],
+                fn ($province): array => ['id' => (int) $province->id, 'name' => (string) $province->name],
             ),
             'pendingVouchers' => $pendingVouchers,
             'validatedVouchers' => $validatedVouchers,
@@ -181,14 +181,14 @@ final class CheckoutService
         }
 
         $cartHash = md5($cart->items->sortBy('id')->map(
-            fn(CartItem $item): string => $item->product_id . '-' . ($item->product_variant_id ?? '0') . '-' . $item->quantity . '-' . $item->price,
+            fn (CartItem $item): string => $item->product_id.'-'.($item->product_variant_id ?? '0').'-'.$item->quantity.'-'.$item->price,
         )->implode('|'));
 
         $shippingCostsVersion = (int) Cache::get('shipping_costs_version', 1);
         $cacheKey = "shipping_costs_v{$shippingCostsVersion}_{$customer->id}_{$address->id}_{$cartHash}";
         $shippingResults = CacheService::rememberManaged('shipping', $cacheKey, 1800, function () use ($cart, $address): array {
             $warehouseGroups = $cart->items->groupBy(
-                fn(CartItem $item): int => (int) ($item->product->warehouse_id ?: 0),
+                fn (CartItem $item): int => (int) ($item->product->warehouse_id ?: 0),
             );
 
             $activeCouriers = $this->checkoutRepository->activeCouriers();
@@ -218,7 +218,7 @@ final class CheckoutService
                 }
 
                 $totalWeight = $items->sum(
-                    fn(CartItem $item): float|int => ($item->productVariant?->weight ?: $item->product->weight) * $item->quantity,
+                    fn (CartItem $item): float|int => ($item->productVariant?->weight ?: $item->product->weight) * $item->quantity,
                 );
 
                 $costs = $this->ongkirService->getShippingCost(
@@ -227,9 +227,8 @@ final class CheckoutService
                     $totalWeight,
                 );
 
-
                 $options = [];
-                if (isset($costs['is_success']) && $costs['is_success'] && !empty($costs['data']['couriers'])) {
+                if (isset($costs['is_success']) && $costs['is_success'] && ! empty($costs['data']['couriers'])) {
                     foreach ($costs['data']['couriers'] as $courier) {
                         $options[] = [
                             'courier_code' => $courier['courier_code'],
@@ -268,8 +267,8 @@ final class CheckoutService
      * @param array{
      *     address_id: int|null,
      *     shipping_methods: array<string, array{price: float, weight: float, courier_code: string, courier_name: string, estimation: ?string}>,
-     *     payment_type: 'full'|'installment'|'balance',
-     *     payment_method: ?string,
+     *     payment_type: 'full'|'installment'|null,
+     *     payment_method: 'midtrans'|'saldo'|'limit_kredit',
      *     timezone: ?string,
      *     installment_plan_id: int|null,
      *     notes: ?string,
@@ -280,6 +279,8 @@ final class CheckoutService
     {
 
         $isMidtransPayment = $data['payment_method'] === 'midtrans';
+        $isBalancePayment = $data['payment_method'] === 'saldo';
+        $isFullCreditPayment = $data['payment_method'] === 'limit_kredit' && $data['payment_type'] === 'full';
         $customerTimezone = $customer->timezone ?: config('app.timezone', 'UTC');
 
         if ($data['timezone'] !== null) {
@@ -294,12 +295,9 @@ final class CheckoutService
             throw new CheckoutException('midtrans_unavailable');
         }
 
-        if ($isMidtransPayment && $data['payment_type'] !== 'full') {
-            throw new CheckoutException('midtrans_only_full');
-        }
         $cartItemUuids = $data['cart_item_ids'];
 
-        if ($data['payment_type'] === 'balance' && ! $this->generalSettings->balance_enabled) {
+        if ($isBalancePayment && ! $this->generalSettings->balance_enabled) {
             throw new CheckoutException('balance_disabled');
         }
         try {
@@ -317,12 +315,12 @@ final class CheckoutService
         $this->flashsalePricingService->syncCart($cart);
 
         $cartWarehouseIds = $cart->items
-            ->map(fn($item) => (string) ($item->product->warehouse_id ?: 0))
+            ->map(fn ($item) => (string) ($item->product->warehouse_id ?: 0))
             ->unique()
             ->sort()
             ->values();
         $shippingWarehouseIds = collect(array_keys($data['shipping_methods']))
-            ->map(fn($warehouseId) => (string) $warehouseId)
+            ->map(fn ($warehouseId) => (string) $warehouseId)
             ->unique()
             ->sort()
             ->values();
@@ -332,7 +330,7 @@ final class CheckoutService
         }
 
         $hasDeliveryMethod = collect($data['shipping_methods'])
-            ->contains(fn($method) => strtoupper((string) ($method['courier_code'] ?? '')) !== CourierCode::PICKUP->value);
+            ->contains(fn ($method) => strtoupper((string) ($method['courier_code'] ?? '')) !== CourierCode::PICKUP->value);
 
         if ($hasDeliveryMethod && ! $data['address_id']) {
             throw new CheckoutException('address_required');
@@ -376,7 +374,7 @@ final class CheckoutService
             $cart->items,
             $totalShippingCost,
             $validatedVouchers,
-            fn(CartItem $item) => [
+            fn (CartItem $item) => [
                 'key' => $item->id,
                 'quantity' => $item->quantity,
                 'original_price' => (float) $item->price + (float) $item->discount,
@@ -390,11 +388,11 @@ final class CheckoutService
             throw new CheckoutException('installment_minimum', ['minimum' => $installmentMinOrderAmount]);
         }
 
-        if ($data['payment_type'] === 'balance' && (float) $customer->balance < $grandTotal) {
+        if ($isBalancePayment && (float) $customer->balance < $grandTotal) {
             throw new CheckoutException('balance_insufficient', ['available_balance' => (float) $customer->balance, 'required' => $grandTotal]);
         }
 
-        if (! $isMidtransPayment && $data['payment_type'] === 'full' && ! $this->creditLimitService->canCreateFullBilling($customer, $grandTotal)) {
+        if ($isFullCreditPayment && ! $this->creditLimitService->canCreateFullBilling($customer, $grandTotal)) {
             throw new CheckoutException('credit_limit_insufficient', ['remaining_limit' => (float) $customer->remaining_credit_limit, 'required' => $grandTotal]);
         }
 
@@ -411,7 +409,7 @@ final class CheckoutService
         $billingDueDay = (int) ($this->generalSettings->billing_due_day ?? 5);
         $billingDueMonthOffset = (int) ($this->generalSettings->billing_due_month_offset ?? 1);
 
-        $transaction = DB::transaction(function () use ($customer, $customerTimezone, $cartItemUuids, $totalShippingCost, $totalWeight, $address, $shippingDetails, $billingCutoffDay, $billingDueDay, $billingDueMonthOffset, $isMidtransPayment, $data): Transaction {
+        $transaction = DB::transaction(function () use ($customer, $customerTimezone, $cartItemUuids, $totalShippingCost, $totalWeight, $address, $shippingDetails, $billingCutoffDay, $billingDueDay, $billingDueMonthOffset, $isMidtransPayment, $isBalancePayment, $isFullCreditPayment, $data): Transaction {
             try {
                 $lockedCart = $this->checkoutRepository->lockCart($customer);
             } catch (ModelNotFoundException) {
@@ -437,7 +435,7 @@ final class CheckoutService
                 $resolvedCartItems,
                 $totalShippingCost,
                 $validatedVouchers,
-                fn(array $entry) => [
+                fn (array $entry) => [
                     'key' => $entry['item']->id,
                     'quantity' => $entry['item']->quantity,
                     'original_price' => $entry['pricing']['original_price'],
@@ -451,11 +449,11 @@ final class CheckoutService
                 throw new CheckoutException('installment_minimum', ['minimum' => $installmentMinOrderAmount]);
             }
 
-            if ($data['payment_type'] === 'balance' && ! $this->generalSettings->balance_enabled) {
+            if ($isBalancePayment && ! $this->generalSettings->balance_enabled) {
                 throw new CheckoutException('balance_disabled');
             }
 
-            if (! $isMidtransPayment && $data['payment_type'] === 'full' && ! $this->creditLimitService->canCreateFullBilling($customer, $grandTotal)) {
+            if ($isFullCreditPayment && ! $this->creditLimitService->canCreateFullBilling($customer, $grandTotal)) {
                 throw new CheckoutException('credit_limit_insufficient', ['remaining_limit' => (float) $customer->remaining_credit_limit, 'required' => $grandTotal]);
             }
 
@@ -469,7 +467,7 @@ final class CheckoutService
 
             $billingDueDate = null;
 
-            if ($data['payment_type'] === 'full' && ! $isMidtransPayment) {
+            if ($isFullCreditPayment) {
                 $cycleMonthKey = $this->billingCycleService->resolveCycleMonthKey(now(), $billingCutoffDay);
                 $billingDueDate = $this->billingCycleService->resolveDueDate($cycleMonthKey, $billingDueDay, $billingDueMonthOffset);
             }
@@ -479,16 +477,12 @@ final class CheckoutService
                 'customer_address_id' => $address?->id,
                 'weight' => $totalWeight,
                 'shipping_cost' => $roundedAmounts['shipping_cost'],
-                'payment_method' => match ($data['payment_type']) {
-                    'installment' => 'cicilan',
-                    'balance' => 'saldo',
-                    default => $isMidtransPayment ? 'midtrans' : 'bayar_penuh',
-                },
+                'payment_method' => $data['payment_method'],
                 'payment_type' => $data['payment_type'],
                 'billing_due_date' => $billingDueDate,
-                'billing_status' => match ($data['payment_type']) {
-                    'full' => 'pending',
-                    'balance' => 'paid',
+                'billing_status' => match (true) {
+                    $isMidtransPayment, $isFullCreditPayment => 'pending',
+                    $isBalancePayment => 'paid',
                     default => 'not_applicable',
                 },
                 'installment_plan_id' => $data['payment_type'] === 'installment' ? $data['installment_plan_id'] : null,
@@ -577,7 +571,7 @@ final class CheckoutService
             }
 
             $this->cookieService->clear();
-            $this->checkoutRepository->deleteCartItems($resolvedCartItems->pluck('item.id')->map(static fn(int|string $id): int => (int) $id)->all());
+            $this->checkoutRepository->deleteCartItems($resolvedCartItems->pluck('item.id')->map(static fn (int|string $id): int => (int) $id)->all());
 
             if (! $this->checkoutRepository->cartHasItems($lockedCart)) {
                 $this->checkoutRepository->markCartCheckedOut($lockedCart);
@@ -588,7 +582,7 @@ final class CheckoutService
                 $this->installmentService->createInstallment($transaction, $plan);
             }
 
-            if ($data['payment_type'] === 'balance') {
+            if ($isBalancePayment) {
                 $this->balanceService->pay($transaction);
             }
 
@@ -601,7 +595,7 @@ final class CheckoutService
         });
 
         $payment = [
-            'provider' => $data['payment_type'],
+            'provider' => $data['payment_method'],
             'payment_url' => null,
             'snap_token' => null,
             'client_key' => null,

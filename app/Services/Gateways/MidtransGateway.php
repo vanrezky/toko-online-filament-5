@@ -2,6 +2,9 @@
 
 namespace App\Services\Gateways;
 
+use App\Enums\TransactionBillingStatus;
+use App\Enums\TransactionStatus;
+use App\Models\MidtransPaymentAttempt;
 use App\Models\Transaction;
 use App\Modules\Platform\Integration\Models\IntegrationLog;
 use App\Modules\Platform\Integration\Services\IntegrationLogService;
@@ -12,10 +15,13 @@ use App\Services\Gateways\DTOs\PaymentStatus;
 use App\Services\Gateways\DTOs\WebhookResult;
 use App\Settings\PaymentGatewaySettings;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Midtrans\Config;
 use Midtrans\Snap;
+use Midtrans\Transaction as MidtransTransaction;
 
 class MidtransGateway implements PaymentGatewayInterface
 {
@@ -52,6 +58,9 @@ class MidtransGateway implements PaymentGatewayInterface
         Config::$isProduction = ($creds['mode'] ?? 'sandbox') === 'production';
         Config::$isSanitized = true;
         Config::$is3ds = true;
+        Config::$curlOptions[CURLOPT_HTTPHEADER] ??= [];
+        Config::$curlOptions[CURLOPT_CONNECTTIMEOUT] = 5;
+        Config::$curlOptions[CURLOPT_TIMEOUT] = 10;
 
         $this->config = $creds;
     }
@@ -80,6 +89,11 @@ class MidtransGateway implements PaymentGatewayInterface
     public function getSupportedCurrencies(): array
     {
         return $this->settings->getSupportedCurrencies('midtrans');
+    }
+
+    public function mode(): string
+    {
+        return Config::$isProduction ? 'production' : 'sandbox';
     }
 
     public function createPayment(Transaction $transaction, array $params = []): PaymentResponse
@@ -128,11 +142,11 @@ class MidtransGateway implements PaymentGatewayInterface
                     $unitPrice = (int) round($netPrice - $unitDiscount, 0, PHP_ROUND_HALF_UP);
                     $remainingProductDiscount -= $unitDiscount;
                     $itemDetails[] = [
-                        'id' => ($item->product?->uuid ?? $item->id) . '-' . $unit,
+                        'id' => ($item->product?->uuid ?? $item->id).'-'.$unit,
                         'price' => $unitPrice,
                         'quantity' => 1,
                         'name' => Str::substr(
-                            $item->product_name ?? $item->product?->name ?? ('Product #' . $item->product_id),
+                            $item->product_name ?? $item->product?->name ?? ('Product #'.$item->product_id),
                             0,
                             50,
                         ),
@@ -166,8 +180,9 @@ class MidtransGateway implements PaymentGatewayInterface
             }
 
             $grossAmount = (int) $totalAmount;
+            $orderId = $params['midtrans_order_id'] ?? $transaction->uuid;
             $transactionDetails = [
-                'order_id' => $transaction->uuid,
+                'order_id' => $orderId,
                 'gross_amount' => $grossAmount,
             ];
 
@@ -222,29 +237,49 @@ class MidtransGateway implements PaymentGatewayInterface
             ];
 
             Log::info('Midtrans: Creating Snap token', [
-                'order_id' => $transaction->uuid,
+                'order_id' => $orderId,
                 'gross_amount' => $grossAmount,
                 'mode' => Config::$isProduction ? 'production' : 'sandbox',
                 'has_server_key' => ! empty(Config::$serverKey),
             ]);
+
+            $attempt = DB::transaction(function () use ($transaction, $orderId): MidtransPaymentAttempt {
+                $locked = Transaction::query()->lockForUpdate()->findOrFail($transaction->id);
+                if ($orderId !== $locked->uuid && ($locked->billing_status !== TransactionBillingStatus::pending
+                    || $locked->status !== TransactionStatus::packed)) {
+                    throw new \RuntimeException('The order is no longer eligible for payment.');
+                }
+
+                $attempt = $locked->midtransPaymentAttempts()->firstOrCreate(
+                    ['order_id' => $orderId],
+                    ['mode' => $this->mode()],
+                );
+
+                if ($orderId !== $locked->uuid && $attempt->wasRecentlyCreated && $locked->payment_type !== null) {
+                    $locked->update(['payment_type' => null]);
+                }
+
+                return $attempt;
+            });
 
             $integrationLog = $logger->start([
                 'direction' => IntegrationLog::DIRECTION_OUTBOUND,
                 'provider' => 'midtrans',
                 'type' => IntegrationLog::TYPE_API,
                 'method' => 'POST',
-                'url' => $this->snapBaseUrl() . '/snap/v1/transactions',
+                'url' => $this->snapBaseUrl().'/snap/v1/transactions',
                 'endpoint' => 'Snap::getSnapToken',
                 'request_body' => $payload,
                 'subject' => $transaction,
             ]);
 
             $snapToken = Snap::getSnapToken($payload);
+            $attempt->update(['snap_token' => $snapToken]);
 
             $logger->finish($integrationLog, [
                 'status' => IntegrationLog::STATUS_SUCCESS,
                 'status_code' => 200,
-                'response_body' => ['snap_token' => $snapToken],
+                'response_body' => ['order_id' => $orderId],
             ]);
 
             $paymentUrl = Config::$isProduction
@@ -253,7 +288,7 @@ class MidtransGateway implements PaymentGatewayInterface
 
             return new PaymentResponse(
                 success: true,
-                transactionId: $transaction->uuid,
+                transactionId: $orderId,
                 paymentUrl: $paymentUrl,
                 errorMessage: null,
                 metadata: [
@@ -281,6 +316,75 @@ class MidtransGateway implements PaymentGatewayInterface
         }
     }
 
+    public function closeAttempt(Transaction $transaction, MidtransPaymentAttempt $attempt): bool
+    {
+        if ($attempt->mode !== $this->mode()) {
+            return false;
+        }
+
+        $status = $this->getPaymentStatus($attempt->order_id);
+        if ($status->transactionId !== $attempt->order_id) {
+            return false;
+        }
+
+        if (in_array($status->status, ['expired', 'cancelled'], true)) {
+            return true;
+        }
+
+        if (! in_array($status->status, ['pending', 'not_found', 'failed'], true)) {
+            return false;
+        }
+
+        $expirePayment = $status->status === 'pending';
+        if (! $expirePayment && ! $attempt->snap_token) {
+            return false;
+        }
+
+        $logger = app(IntegrationLogService::class);
+        $snapEndpoint = '/snap/v1/transactions/{token}/cancel';
+        $coreEndpoint = '/v2/'.rawurlencode($attempt->order_id).'/expire';
+        $log = $logger->start([
+            'direction' => IntegrationLog::DIRECTION_OUTBOUND,
+            'provider' => 'midtrans',
+            'type' => IntegrationLog::TYPE_API,
+            'method' => 'POST',
+            'url' => $expirePayment ? $this->apiBaseUrl().$coreEndpoint : $this->snapBaseUrl().$snapEndpoint,
+            'endpoint' => $expirePayment ? $coreEndpoint : $snapEndpoint,
+            'request_body' => ['order_id' => $attempt->order_id],
+            'subject' => $transaction,
+        ]);
+
+        try {
+            if ($expirePayment) {
+                MidtransTransaction::expire($attempt->order_id);
+                $confirmed = $this->getPaymentStatus($attempt->order_id);
+                $closed = $confirmed->transactionId === $attempt->order_id
+                    && in_array($confirmed->status, ['expired', 'cancelled'], true);
+                $statusCode = 200;
+            } else {
+                $response = Http::withBasicAuth(Config::$serverKey, '')
+                    ->acceptJson()
+                    ->timeout(10)
+                    ->send('POST', $this->snapBaseUrl().str_replace('{token}', rawurlencode($attempt->snap_token), $snapEndpoint));
+                $statusCode = $response->status();
+                $closed = ($response->successful() && filled($response->json('canceled_at')))
+                    || in_array('token already canceled', (array) $response->json('error_messages'), true);
+            }
+
+            $logger->finish($log, [
+                'status' => $closed ? IntegrationLog::STATUS_SUCCESS : IntegrationLog::STATUS_FAILED,
+                'status_code' => $statusCode,
+                'response_body' => ['closed' => $closed],
+            ]);
+
+            return $closed;
+        } catch (\Exception $exception) {
+            $logger->fail($log, $exception);
+
+            return false;
+        }
+    }
+
     public function getPaymentStatus(string $transactionId): PaymentStatus
     {
         $logger = app(IntegrationLogService::class);
@@ -289,14 +393,14 @@ class MidtransGateway implements PaymentGatewayInterface
             'provider' => 'midtrans',
             'type' => IntegrationLog::TYPE_API,
             'method' => 'GET',
-            'url' => $this->apiBaseUrl() . '/v2/' . $transactionId . '/status',
+            'url' => $this->apiBaseUrl().'/v2/'.$transactionId.'/status',
             'endpoint' => 'Transaction::status',
             'request_body' => ['order_id' => $transactionId],
-            'subject' => Transaction::query()->where('uuid', $transactionId)->first(),
+            'subject' => Transaction::forMidtransOrderId($transactionId)->first(),
         ]);
 
         try {
-            $result = \Midtrans\Transaction::status($transactionId);
+            $result = MidtransTransaction::status($transactionId);
             $response = $this->sanitizePaymentResponse($this->resultToArray($result));
 
             $logger->finish($integrationLog, [
@@ -305,14 +409,19 @@ class MidtransGateway implements PaymentGatewayInterface
                 'response_body' => $response,
             ]);
 
+            $status = $this->mapStatus($result->transaction_status ?? 'unknown');
+            if ($status === 'success' && ! in_array($result->fraud_status ?? 'accept', ['accept', ''], true)) {
+                $status = 'unknown';
+            }
+
             return new PaymentStatus(
-                status: $this->mapStatus($result->transaction_status ?? 'unknown'),
+                status: $status,
                 transactionId: $result->order_id ?? $transactionId,
                 amount: (float) ($result->gross_amount ?? 0),
                 currency: $result->currency ?? 'IDR',
                 errorMessage: null,
                 metadata: [
-                    'payment_channel' => $response['payment_type'] ?? null,
+                    'payment_channel' => $this->paymentChannel($response),
                     'payment_response' => $response,
                 ],
             );
@@ -358,7 +467,7 @@ class MidtransGateway implements PaymentGatewayInterface
             $serverKey = $creds['server_key'] ?? '';
 
             // Midtrans signature: SHA512(order_id + status_code + gross_amount + server_key)
-            $signature = hash('sha512', $transactionId . $statusCode . $grossAmount . $serverKey);
+            $signature = hash('sha512', $transactionId.$statusCode.$grossAmount.$serverKey);
 
             if (! $signatureKey || ! hash_equals($signature, (string) $signatureKey)) {
                 Log::warning('Midtrans webhook signature mismatch', [
@@ -384,7 +493,7 @@ class MidtransGateway implements PaymentGatewayInterface
                     'gross_amount' => (int) round((float) $grossAmount),
                     'status_code' => (string) $statusCode,
                     'fraud_status' => strtolower((string) ($payload['fraud_status'] ?? 'accept')),
-                    'payment_channel' => $response['payment_type'] ?? null,
+                    'payment_channel' => $this->paymentChannel($response),
                     'payment_response' => $response,
                 ]
             );
@@ -435,6 +544,25 @@ class MidtransGateway implements PaymentGatewayInterface
         }
 
         return json_decode((string) json_encode($result), true) ?: [];
+    }
+
+    private function paymentChannel(array $response): ?string
+    {
+        $channel = strtolower((string) ($response['payment_type'] ?? ''));
+        if (! preg_match('/^[a-z][a-z0-9_]{0,63}$/D', $channel)) {
+            return null;
+        }
+
+        if ($channel !== 'bank_transfer') {
+            return $channel;
+        }
+
+        $bank = strtolower((string) ($response['va_numbers'][0]['bank'] ?? $response['bank'] ?? ''));
+        if ($bank === '' && filled($response['permata_va_number'] ?? null)) {
+            $bank = 'permata';
+        }
+
+        return preg_match('/^[a-z][a-z0-9_]{0,60}$/D', $bank) ? $bank.'_va' : $channel;
     }
 
     private function sanitizePaymentResponse(array $response): array

@@ -62,7 +62,6 @@ final class OrderController extends Controller
 
         if (
             $transaction->status !== TransactionStatus::packed
-            || $transaction->payment_type !== 'full'
             || $transaction->payment_method !== 'midtrans'
             || ($transaction->billing_status?->value ?? (string) $transaction->billing_status) !== 'pending'
             || ! $transaction->timelimit
@@ -89,9 +88,9 @@ final class OrderController extends Controller
                 ],
             ]);
         } catch (\Throwable $exception) {
-            return response()->json([
-                'error' => __('messages.error.payment_initiation_failed', ['message' => $exception->getMessage()]),
-            ], 500);
+            report($exception);
+
+            return response()->json(['error' => __('messages.error.midtrans_resume_unavailable')], 500);
         }
     }
 

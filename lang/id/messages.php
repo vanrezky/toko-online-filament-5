@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'midtrans_channel_pending' => 'Menunggu pilihan pembayaran',
+    'midtrans_order_ids' => 'ID Pesanan Midtrans (terbaru di atas)',
 
     /*
     |--------------------------------------------------------------------------
@@ -43,6 +45,7 @@ return [
         'cart_empty' => 'Keranjang Anda kosong.',
         'address_no_village' => 'Alamat yang dipilih tidak memiliki informasi kelurahan/desa.',
         'order_already_paid' => 'Pesanan sudah dibayar atau dibatalkan.',
+        'midtrans_resume_unavailable' => 'Sesi pembayaran belum bisa dibuka kembali. Periksa status pesanan dan coba lagi.',
         'payment_initiation_failed' => 'Gagal memulai pembayaran: :message',
         'payment_start_failed' => 'Gagal memulai pembayaran. Silakan coba lagi.',
         'cart_not_found' => 'Keranjang tidak ditemukan.',

@@ -1,0 +1,2 @@
+## Decisions
+Checkout requires the canonical payment method and type pair. Midtrans starts with an explicit null type because Snap collects the channel after checkout. Midtrans type begins null. Store verified provider channels with bank-specific VA identifiers. Clear the old channel when a new attempt is persisted successfully and protect it from superseded notifications. Billing and balance eligibility use the payment method. Reset only the local development database after backup and validation.

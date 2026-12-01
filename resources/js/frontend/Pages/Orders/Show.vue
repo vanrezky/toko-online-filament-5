@@ -121,7 +121,6 @@ const getPaymentLabel = () => {
 const isPaymentExpired = computed(() => props.order.timelimit && new Date(props.order.timelimit).getTime() <= now.value);
 const canResumeMidtransPayment = computed(() => (
     props.order.status === "packed"
-    && props.order.payment_type === "full"
     && props.order.payment_method === "midtrans"
     && props.order.billing_status === "pending"
     && !isPaymentExpired.value
@@ -264,7 +263,10 @@ const statusDates = computed(() => {
                                     <span>{{ t('labels.order.payment_method') }}</span>
                                     <span class="font-semibold text-foreground">{{ getPaymentLabel() }}</span>
                                 </div>
-                                <div v-if="order.billing_status" class="flex flex-wrap items-center justify-between gap-2">
+                                <div
+                                        v-if="order.billing_status && !['saldo', 'limit_kredit', 'bayar_penuh', 'cicilan'].includes(order.payment_method)"
+                                        class="flex flex-wrap items-center justify-between gap-2"
+                                    >
                                     <span>{{ t('labels.order.billing_status_label') }}</span>
                                     <span
                                         class="inline-flex rounded-full px-3 py-1 text-xs font-semibold"
