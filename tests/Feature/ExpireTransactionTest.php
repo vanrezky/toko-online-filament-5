@@ -74,7 +74,7 @@ class ExpireTransactionTest extends TestCase
             'cod' => false,
             'cod_fee' => 0,
             'payment_method' => 'midtrans',
-            'payment_type' => 'full',
+            'payment_type' => null,
             'billing_status' => TransactionBillingStatus::pending,
             'status' => TransactionStatus::packed,
             'timelimit' => now('UTC')->subMinute(),

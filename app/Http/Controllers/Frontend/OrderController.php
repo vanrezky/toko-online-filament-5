@@ -62,7 +62,6 @@ final class OrderController extends Controller
 
         if (
             $transaction->status !== TransactionStatus::packed
-            || $transaction->payment_type !== 'full'
             || $transaction->payment_method !== 'midtrans'
             || ($transaction->billing_status?->value ?? (string) $transaction->billing_status) !== 'pending'
             || ! $transaction->timelimit

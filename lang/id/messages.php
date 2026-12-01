@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'midtrans_channel_pending' => 'Menunggu pilihan pembayaran',
     'midtrans_order_ids' => 'ID Pesanan Midtrans (terbaru di atas)',
 
     /*

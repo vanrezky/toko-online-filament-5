@@ -49,6 +49,7 @@ class BillingDueDateSyncService
         $updated = 0;
 
         Transaction::query()
+            ->where('payment_method', 'limit_kredit')
             ->where('payment_type', 'full')
             ->whereNotNull('billing_due_date')
             ->whereIn('billing_status', [

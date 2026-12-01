@@ -121,7 +121,6 @@ const getPaymentLabel = () => {
 const isPaymentExpired = computed(() => props.order.timelimit && new Date(props.order.timelimit).getTime() <= now.value);
 const canResumeMidtransPayment = computed(() => (
     props.order.status === "packed"
-    && props.order.payment_type === "full"
     && props.order.payment_method === "midtrans"
     && props.order.billing_status === "pending"
     && !isPaymentExpired.value

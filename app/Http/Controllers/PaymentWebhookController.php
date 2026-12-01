@@ -98,9 +98,14 @@ class PaymentWebhookController extends Controller
                     if (($result->metadata['status_code'] ?? '') !== '200' || ! in_array($fraudStatus, ['accept', ''], true)) {
                         return 'rejected';
                     }
+                    $transaction->recordMidtransChannel($result->metadata['payment_channel'] ?? null);
                     $transaction->update(['billing_status' => TransactionBillingStatus::paid->value]);
 
                     return 'paid';
+                }
+
+                if (in_array($result->status, ['pending', 'failed'], true)) {
+                    $transaction->recordMidtransChannel($result->metadata['payment_channel'] ?? null);
                 }
 
                 if ($result->status === 'pending') {

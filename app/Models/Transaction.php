@@ -135,6 +135,18 @@ class Transaction extends Model
         return 'uuid';
     }
 
+    public function isFullCreditPayment(): bool
+    {
+        return $this->payment_method === 'limit_kredit' && $this->payment_type === 'full';
+    }
+
+    public function recordMidtransChannel(?string $channel): void
+    {
+        if (filled($channel) && $this->payment_type !== $channel) {
+            $this->update(['payment_type' => $channel]);
+        }
+    }
+
     public function recordPaymentGatewayResponse(string $source, ?string $paymentChannel, array $response): void
     {
         $paymentResponse = $this->paymentResponses()->firstOrNew([

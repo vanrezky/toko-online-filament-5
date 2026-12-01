@@ -1,0 +1,2 @@
+## Decisions
+Keep checkout input stable and normalize at persistence. Midtrans type begins null. Store verified provider channels with bank-specific VA identifiers. Clear the old channel when a new attempt is persisted successfully and protect it from superseded notifications. Billing and balance eligibility use the payment method. Reset only the local development database after backup and validation.

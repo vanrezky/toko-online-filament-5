@@ -2,47 +2,46 @@
 
 namespace App\Filament\Resources\Transactions;
 
+use App\Enums\CourierCode;
+use App\Enums\TransactionBillingStatus;
+use App\Enums\TransactionStatus;
 use App\Exports\SelectedTransactionsExport;
-use Filament\Schemas\Schema;
-use Filament\Schemas\Components\Section;
-use Filament\Forms\Components\TextInput;
-use Filament\Forms\Components\Select;
-use Filament\Forms\Components\DateTimePicker;
-use Filament\Forms\Components\Textarea;
-use Filament\Tables\Columns\TextColumn;
-use Filament\Forms\Components\DatePicker;
-use Filament\Forms\Components\Toggle;
-use Filament\Actions\ViewAction;
-use Filament\Actions\BulkActionGroup;
+use App\Filament\Resources\Transactions\Pages\EditTransaction;
+use App\Filament\Resources\Transactions\Pages\ListTransactions;
+use App\Filament\Resources\Transactions\Pages\ViewTransaction;
+use App\Models\Transaction;
+use App\Modules\TransactionReceipt\Services\TransactionReceiptBatchService;
+use App\Services\BillingCycleService;
+use App\Services\NavigationBadgeCache;
+use App\Settings\GeneralSettings;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\BulkAction;
-use App\Filament\Resources\Transactions\Pages\ListTransactions;
-use App\Filament\Resources\Transactions\Pages\ViewTransaction;
-use App\Filament\Resources\Transactions\Pages\EditTransaction;
-use App\Services\NavigationBadgeCache;
-use App\Enums\CourierCode;
-use App\Enums\TransactionStatus;
-use App\Enums\TransactionBillingStatus;
-use App\Models\Transaction;
-use App\Modules\TransactionReceipt\Services\TransactionReceiptBatchService;
-use Filament\Forms;
+use Filament\Actions\BulkActionGroup;
+use Filament\Actions\ViewAction;
+use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\DateTimePicker;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Textarea;
+use Filament\Forms\Components\TextInput;
+use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
+use Filament\Schemas\Components\Section;
+use Filament\Schemas\Schema;
 use Filament\Tables;
+use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
-use Override;
-use Filament\Notifications\Notification;
 use Maatwebsite\Excel\Facades\Excel;
 
 class TransactionResource extends Resource
 {
     protected static ?string $model = Transaction::class;
 
-    protected static string | \BackedEnum | null $navigationIcon = 'heroicon-o-shopping-bag';
+    protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-shopping-bag';
 
     protected static ?int $navigationSort = 1;
 
@@ -278,7 +277,7 @@ class TransactionResource extends Resource
                             Notification::make()
                                 ->title(__('admin/transaction-resource.notifications.status_updated'))
                                 ->success()
-                            ->send();
+                                ->send();
                         }),
 
                     Action::make('row_mark_picked_up')
@@ -302,7 +301,7 @@ class TransactionResource extends Resource
                             Notification::make()
                                 ->title(__('admin/transaction-resource.notifications.status_updated'))
                                 ->success()
-                            ->send();
+                                ->send();
                         }),
 
                     Action::make('row_mark_delivered')
@@ -317,7 +316,7 @@ class TransactionResource extends Resource
                             Notification::make()
                                 ->title(__('admin/transaction-resource.notifications.status_updated'))
                                 ->success()
-                            ->send();
+                                ->send();
                         }),
 
                     Action::make('row_mark_completed')
@@ -326,16 +325,16 @@ class TransactionResource extends Resource
                         ->color('success')
                         ->requiresConfirmation()
                         ->visible(fn (Transaction $record): bool => in_array($record->status, [TransactionStatus::delivered, TransactionStatus::picked_up], true))
-                ->action(function (Transaction $record): void {
-                    $record->update(array_merge([
-                        'status' => TransactionStatus::completed->value,
-                        'complete_date' => now(),
-                    ], self::resolveBillingCompletionAttributes($record)));
+                        ->action(function (Transaction $record): void {
+                            $record->update(array_merge([
+                                'status' => TransactionStatus::completed->value,
+                                'complete_date' => now(),
+                            ], self::resolveBillingCompletionAttributes($record)));
 
                             Notification::make()
                                 ->title(__('admin/transaction-resource.notifications.status_updated'))
                                 ->success()
-                            ->send();
+                                ->send();
                         }),
 
                     Action::make('row_billing_submitted')
@@ -343,14 +342,14 @@ class TransactionResource extends Resource
                         ->icon('heroicon-o-paper-airplane')
                         ->color('warning')
                         ->requiresConfirmation()
-                        ->visible(fn (Transaction $record): bool => $record->payment_type === 'full' && in_array($record->billing_status, [TransactionBillingStatus::pending, TransactionBillingStatus::failed], true))
+                        ->visible(fn (Transaction $record): bool => $record->isFullCreditPayment() && in_array($record->billing_status, [TransactionBillingStatus::pending, TransactionBillingStatus::failed], true))
                         ->action(function (Transaction $record): void {
                             $record->update(['billing_status' => TransactionBillingStatus::submitted->value]);
 
                             Notification::make()
                                 ->title('Billing status updated')
                                 ->success()
-                            ->send();
+                                ->send();
                         }),
 
                     Action::make('row_billing_paid')
@@ -358,14 +357,14 @@ class TransactionResource extends Resource
                         ->icon('heroicon-o-check-badge')
                         ->color('success')
                         ->requiresConfirmation()
-                        ->visible(fn (Transaction $record): bool => $record->payment_type === 'full' && $record->billing_status === TransactionBillingStatus::submitted)
+                        ->visible(fn (Transaction $record): bool => $record->isFullCreditPayment() && $record->billing_status === TransactionBillingStatus::submitted)
                         ->action(function (Transaction $record): void {
                             $record->update(['billing_status' => TransactionBillingStatus::paid->value]);
 
                             Notification::make()
                                 ->title('Billing status updated')
                                 ->success()
-                            ->send();
+                                ->send();
                         }),
 
                     Action::make('row_billing_failed')
@@ -373,14 +372,14 @@ class TransactionResource extends Resource
                         ->icon('heroicon-o-exclamation-triangle')
                         ->color('danger')
                         ->requiresConfirmation()
-                        ->visible(fn (Transaction $record): bool => $record->payment_type === 'full' && $record->billing_status === TransactionBillingStatus::submitted)
+                        ->visible(fn (Transaction $record): bool => $record->isFullCreditPayment() && $record->billing_status === TransactionBillingStatus::submitted)
                         ->action(function (Transaction $record): void {
                             $record->update(['billing_status' => TransactionBillingStatus::failed->value]);
 
                             Notification::make()
                                 ->title('Billing status updated')
                                 ->success()
-                            ->send();
+                                ->send();
                         }),
                 ])
                     ->label('Actions')
@@ -397,7 +396,7 @@ class TransactionResource extends Resource
                         ->action(function (Collection $records) {
                             return Excel::download(
                                 new SelectedTransactionsExport($records->values()),
-                                'transaksi-terpilih-' . now()->format('Ymd-His') . '.xlsx'
+                                'transaksi-terpilih-'.now()->format('Ymd-His').'.xlsx'
                             );
                         }),
 
@@ -464,6 +463,7 @@ class TransactionResource extends Resource
 
                                 if ($record->status !== TransactionStatus::packed || $isPickup) {
                                     $skipped++;
+
                                     continue;
                                 }
 
@@ -498,6 +498,7 @@ class TransactionResource extends Resource
 
                                 if ($record->status !== TransactionStatus::packed || ! $isPickup) {
                                     $skipped++;
+
                                     continue;
                                 }
 
@@ -527,6 +528,7 @@ class TransactionResource extends Resource
                             foreach ($records as $record) {
                                 if (! in_array($record->status, [TransactionStatus::in_transit, TransactionStatus::shipped], true)) {
                                     $skipped++;
+
                                     continue;
                                 }
 
@@ -553,15 +555,16 @@ class TransactionResource extends Resource
                             foreach ($records as $record) {
                                 if (! in_array($record->status, [TransactionStatus::delivered, TransactionStatus::picked_up], true)) {
                                     $skipped++;
-                                    continue;
-                    }
 
-                    $record->update(array_merge([
-                        'status' => TransactionStatus::completed->value,
-                        'complete_date' => now(),
-                    ], self::resolveBillingCompletionAttributes($record)));
-                    $updated++;
-                }
+                                    continue;
+                                }
+
+                                $record->update(array_merge([
+                                    'status' => TransactionStatus::completed->value,
+                                    'complete_date' => now(),
+                                ], self::resolveBillingCompletionAttributes($record)));
+                                $updated++;
+                            }
 
                             Notification::make()
                                 ->title(__('admin/transaction-resource.notifications.status_updated'))
@@ -581,10 +584,11 @@ class TransactionResource extends Resource
 
                             foreach ($records as $record) {
                                 if (
-                                    $record->payment_type !== 'full'
+                                    ! $record->isFullCreditPayment()
                                     || ! in_array($record->billing_status, [TransactionBillingStatus::pending, TransactionBillingStatus::failed], true)
                                 ) {
                                     $skipped++;
+
                                     continue;
                                 }
 
@@ -609,8 +613,9 @@ class TransactionResource extends Resource
                             $skipped = 0;
 
                             foreach ($records as $record) {
-                                if ($record->payment_type !== 'full' || $record->billing_status !== TransactionBillingStatus::submitted) {
+                                if (! $record->isFullCreditPayment() || $record->billing_status !== TransactionBillingStatus::submitted) {
                                     $skipped++;
+
                                     continue;
                                 }
 
@@ -635,8 +640,9 @@ class TransactionResource extends Resource
                             $skipped = 0;
 
                             foreach ($records as $record) {
-                                if ($record->payment_type !== 'full' || $record->billing_status !== TransactionBillingStatus::submitted) {
+                                if (! $record->isFullCreditPayment() || $record->billing_status !== TransactionBillingStatus::submitted) {
                                     $skipped++;
+
                                     continue;
                                 }
 
@@ -683,12 +689,12 @@ class TransactionResource extends Resource
 
     protected static function resolveBillingCompletionAttributes(Transaction $record): array
     {
-        if ($record->payment_type !== 'full') {
+        if (! $record->isFullCreditPayment()) {
             return [];
         }
 
-        $settings = app(\App\Settings\GeneralSettings::class);
-        $billingCycleService = app(\App\Services\BillingCycleService::class);
+        $settings = app(GeneralSettings::class);
+        $billingCycleService = app(BillingCycleService::class);
 
         $billingCutoffDay = max(1, (int) ($settings->billing_cutoff_day ?? 25));
         $billingDueDay = max(1, (int) ($settings->billing_due_day ?? 5));
@@ -710,7 +716,9 @@ class TransactionResource extends Resource
         return match ($paymentType) {
             'balance' => __('admin/transaction-resource.payment_types.balance'),
             'installment' => __('admin/transaction-resource.payment_types.installment'),
-            default => __('admin/transaction-resource.payment_types.full'),
+            'full' => __('admin/transaction-resource.payment_types.full'),
+            null => __('messages.midtrans_channel_pending'),
+            default => strtoupper(str_replace('_', ' ', $paymentType)),
         };
     }
 }

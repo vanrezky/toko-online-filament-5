@@ -112,7 +112,6 @@ final class OrderService
     private function canResumeMidtrans(Transaction $transaction): bool
     {
         return $transaction->payment_method === 'midtrans'
-            && $transaction->payment_type === 'full'
             && $transaction->billing_status === TransactionBillingStatus::pending
             && $transaction->status === TransactionStatus::packed
             && $transaction->timelimit?->utc()->gt(now('UTC')->addMinutes(5));
@@ -167,6 +166,11 @@ final class OrderService
                     $paymentStatus->metadata['payment_channel'] ?? null,
                     $paymentResponse,
                 );
+            }
+
+            if (in_array($paymentStatus->status, ['success', 'pending', 'failed'], true)
+                && ($paymentStatus->isSuccess() || ! $lockedTransaction->ignoresMidtransAttemptFailure($orderId))) {
+                $lockedTransaction->recordMidtransChannel($paymentStatus->metadata['payment_channel'] ?? null);
             }
 
             if ($paymentStatus->status === 'success') {

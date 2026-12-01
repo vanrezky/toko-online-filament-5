@@ -2,6 +2,8 @@
 
 namespace App\Services\Gateways;
 
+use App\Enums\TransactionBillingStatus;
+use App\Enums\TransactionStatus;
 use App\Models\MidtransPaymentAttempt;
 use App\Models\Transaction;
 use App\Modules\Platform\Integration\Models\IntegrationLog;
@@ -13,6 +15,7 @@ use App\Services\Gateways\DTOs\PaymentStatus;
 use App\Services\Gateways\DTOs\WebhookResult;
 use App\Settings\PaymentGatewaySettings;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -240,10 +243,24 @@ class MidtransGateway implements PaymentGatewayInterface
                 'has_server_key' => ! empty(Config::$serverKey),
             ]);
 
-            $attempt = $transaction->midtransPaymentAttempts()->firstOrCreate(
-                ['order_id' => $orderId],
-                ['mode' => $this->mode()],
-            );
+            $attempt = DB::transaction(function () use ($transaction, $orderId): MidtransPaymentAttempt {
+                $locked = Transaction::query()->lockForUpdate()->findOrFail($transaction->id);
+                if ($orderId !== $locked->uuid && ($locked->billing_status !== TransactionBillingStatus::pending
+                    || $locked->status !== TransactionStatus::packed)) {
+                    throw new \RuntimeException('The order is no longer eligible for payment.');
+                }
+
+                $attempt = $locked->midtransPaymentAttempts()->firstOrCreate(
+                    ['order_id' => $orderId],
+                    ['mode' => $this->mode()],
+                );
+
+                if ($orderId !== $locked->uuid && $attempt->wasRecentlyCreated && $locked->payment_type !== null) {
+                    $locked->update(['payment_type' => null]);
+                }
+
+                return $attempt;
+            });
 
             $integrationLog = $logger->start([
                 'direction' => IntegrationLog::DIRECTION_OUTBOUND,
@@ -404,7 +421,7 @@ class MidtransGateway implements PaymentGatewayInterface
                 currency: $result->currency ?? 'IDR',
                 errorMessage: null,
                 metadata: [
-                    'payment_channel' => $response['payment_type'] ?? null,
+                    'payment_channel' => $this->paymentChannel($response),
                     'payment_response' => $response,
                 ],
             );
@@ -476,7 +493,7 @@ class MidtransGateway implements PaymentGatewayInterface
                     'gross_amount' => (int) round((float) $grossAmount),
                     'status_code' => (string) $statusCode,
                     'fraud_status' => strtolower((string) ($payload['fraud_status'] ?? 'accept')),
-                    'payment_channel' => $response['payment_type'] ?? null,
+                    'payment_channel' => $this->paymentChannel($response),
                     'payment_response' => $response,
                 ]
             );
@@ -527,6 +544,25 @@ class MidtransGateway implements PaymentGatewayInterface
         }
 
         return json_decode((string) json_encode($result), true) ?: [];
+    }
+
+    private function paymentChannel(array $response): ?string
+    {
+        $channel = strtolower((string) ($response['payment_type'] ?? ''));
+        if (! preg_match('/^[a-z][a-z0-9_]{0,63}$/D', $channel)) {
+            return null;
+        }
+
+        if ($channel !== 'bank_transfer') {
+            return $channel;
+        }
+
+        $bank = strtolower((string) ($response['va_numbers'][0]['bank'] ?? $response['bank'] ?? ''));
+        if ($bank === '' && filled($response['permata_va_number'] ?? null)) {
+            $bank = 'permata';
+        }
+
+        return preg_match('/^[a-z][a-z0-9_]{0,60}$/D', $bank) ? $bank.'_va' : $channel;
     }
 
     private function sanitizePaymentResponse(array $response): array

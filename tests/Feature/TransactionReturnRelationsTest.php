@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Customer;
+use App\Models\CustomerAddress;
 use App\Models\Product;
 use App\Models\Transaction;
 use App\Models\TransactionReturn;
@@ -33,7 +34,7 @@ class TransactionReturnRelationsTest extends TestCase
             'shipping_cost' => 0,
             'cod' => false,
             'cod_fee' => 0,
-            'payment_method' => 'bayar_penuh',
+            'payment_method' => 'limit_kredit',
             'payment_type' => 'full',
             'billing_status' => 'pending',
             'status' => 'completed',
@@ -166,7 +167,7 @@ class TransactionReturnRelationsTest extends TestCase
 
     private function createAddress(int $customerId, array $geo)
     {
-        return \App\Models\CustomerAddress::query()->create([
+        return CustomerAddress::query()->create([
             'customer_id' => $customerId,
             'province_id' => $geo['province_id'],
             'district_id' => $geo['district_id'],

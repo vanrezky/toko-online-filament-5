@@ -284,6 +284,7 @@ class MidtransGatewayIntegrationLoggingTest extends TestCase
     public function test_resume_cancels_unstarted_snap_and_logs_new_order_id(): void
     {
         $transaction = $this->createTransaction();
+        $transaction->update(['payment_type' => 'qris']);
         $attempt = $transaction->midtransPaymentAttempts()->create([
             'order_id' => $transaction->uuid,
             'mode' => 'sandbox',
@@ -306,6 +307,7 @@ class MidtransGatewayIntegrationLoggingTest extends TestCase
         $replacement = $transaction->midtransPaymentAttempts()->latest('id')->firstOrFail();
         $this->assertNotSame($transaction->uuid, $replacement->order_id);
         $this->assertNotNull($attempt->fresh()->closed_at);
+        $this->assertNull($transaction->fresh()->payment_type);
         $this->assertSame('replacement-token', $replacement->snap_token);
         $this->assertNotSame('replacement-token', $replacement->getRawOriginal('snap_token'));
         $log = IntegrationLog::query()->where('endpoint', 'Snap::getSnapToken')->sole();
@@ -477,6 +479,26 @@ class MidtransGatewayIntegrationLoggingTest extends TestCase
             ->assertDontSee('admin-must-not-see-this-token');
     }
 
+    public function test_verified_midtrans_bank_transfer_persists_bank_specific_payment_type(): void
+    {
+        $transaction = $this->createTransaction();
+        $amount = (string) $transaction->total_amount;
+        $this->useMidtransGateway();
+
+        $this->postJson(route('frontend.webhooks.payment', 'midtrans'), [
+            'order_id' => $transaction->uuid,
+            'status_code' => '201',
+            'gross_amount' => $amount,
+            'payment_type' => 'bank_transfer',
+            'va_numbers' => [['bank' => 'bca', 'va_number' => '1234567890']],
+            'transaction_status' => 'pending',
+            'signature_key' => hash('sha512', $transaction->uuid.'201'.$amount.'SB-Mid-server-test-key'),
+        ])->assertOk();
+
+        $this->assertSame('bca_va', $transaction->fresh()->payment_type);
+        $this->assertSame('bca_va', $transaction->paymentResponses()->sole()->payment_channel);
+    }
+
     private function useMidtransGateway(): void
     {
         $settings = $this->mockSettings();
@@ -562,7 +584,7 @@ class MidtransGatewayIntegrationLoggingTest extends TestCase
             'cod' => false,
             'cod_fee' => 0,
             'payment_method' => 'midtrans',
-            'payment_type' => 'full',
+            'payment_type' => null,
             'billing_status' => TransactionBillingStatus::pending,
             'status' => TransactionStatus::packed,
             'timelimit' => now()->addDay(),

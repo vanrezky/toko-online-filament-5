@@ -55,7 +55,9 @@ class SelectedTransactionsExport implements FromCollection, ShouldAutoSize, With
                 $transaction->code ?? '-',
                 (string) ($transaction->status?->getLabel() ?? $transaction->status?->value ?? '-'),
                 $transaction->created_at ? $this->formatIndonesianDate($transaction->created_at) : '-',
-                $transaction->payment_method ?? '-',
+                $transaction->payment_method === 'midtrans'
+                    ? 'Midtrans · '.($transaction->payment_type ?? __('messages.midtrans_channel_pending'))
+                    : ($transaction->payment_method ?? '-'),
                 $this->resolveShippingMethod($transaction),
                 $this->formatCurrency($transaction->total_amount),
             ]);
@@ -200,12 +202,12 @@ class SelectedTransactionsExport implements FromCollection, ShouldAutoSize, With
             return (string) $product->description;
         }
 
-        return 'Item transaksi historis #' . $product->id;
+        return 'Item transaksi historis #'.$product->id;
     }
 
     protected function formatCurrency(float|int|string|null $amount): string
     {
-        return 'Rp ' . number_format((float) $amount, 0, ',', '.');
+        return 'Rp '.number_format((float) $amount, 0, ',', '.');
     }
 
     protected function formatIndonesianDate(CarbonInterface $date): string

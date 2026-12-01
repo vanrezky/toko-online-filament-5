@@ -269,7 +269,7 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
             'shipping_cost' => 0,
             'cod' => false,
             'cod_fee' => 0,
-            'payment_method' => 'bayar_penuh',
+            'payment_method' => 'limit_kredit',
             'payment_type' => 'full',
             'billing_due_date' => now()->addMonth()->startOfMonth(),
             'billing_status' => 'pending',
@@ -648,7 +648,8 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
 
         $response->assertOk()->assertJsonPath('payment.provider', 'balance');
         $transaction = Transaction::query()->where('customer_id', $customer->id)->latest('id')->firstOrFail();
-        $this->assertSame('balance', $transaction->payment_type);
+        $this->assertSame('saldo', $transaction->payment_method);
+        $this->assertSame('full', $transaction->payment_type);
         $this->assertSame('paid', $transaction->billing_status->value);
         $this->assertSame(130_000.0, (float) $customer->fresh()->balance);
         $this->assertDatabaseHas('balances', [

@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'midtrans_channel_pending' => 'Awaiting payment selection',
     'midtrans_order_ids' => 'Midtrans Order IDs (latest first)',
 
     'success' => [
