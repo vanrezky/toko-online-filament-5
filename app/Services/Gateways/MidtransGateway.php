@@ -55,6 +55,7 @@ class MidtransGateway implements PaymentGatewayInterface
         Config::$isProduction = ($creds['mode'] ?? 'sandbox') === 'production';
         Config::$isSanitized = true;
         Config::$is3ds = true;
+        Config::$curlOptions[CURLOPT_HTTPHEADER] ??= [];
         Config::$curlOptions[CURLOPT_CONNECTTIMEOUT] = 5;
         Config::$curlOptions[CURLOPT_TIMEOUT] = 10;
 
