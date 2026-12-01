@@ -869,6 +869,7 @@
             "password_description": "Gunakan kata sandi yang kuat untuk menjaga keamanan akun Anda.",
             "current_password": "Kata Sandi Saat Ini",
             "profile_photo": "Foto Profil",
+            "change_profile_photo": "Ubah foto profil",
             "photo_requirements": "JPEG, PNG atau WEBP. Maks 2MB.",
             "balance": "Saldo",
             "balance_heading": "Saldo Dompet",
@@ -955,6 +956,7 @@
             "payment": "Pembayaran",
             "payment_deadline": "Batas waktu pembayaran",
             "payment_countdown": "Sisa waktu: {time}",
+            "payment_deadline_passed": "Batas waktu pembayaran telah lewat",
         "payment_status_label": "Status:",
         "billing_status_label": "Status Pembayaran",
         "billing_status": {

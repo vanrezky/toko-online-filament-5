@@ -19,7 +19,7 @@ import { toast } from "vue-sonner";
 const props = defineProps({
     order: Object,
 });
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const { proxy } = getCurrentInstance();
 const reviewForms = reactive({});
 const reviewDialogOpen = ref(false);
@@ -129,7 +129,7 @@ const canResumeMidtransPayment = computed(() => (
 
 const paymentDeadline = computed(() => {
     if (!props.order.timelimit) return null;
-    return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: props.order.customer_timezone || undefined }).format(new Date(props.order.timelimit));
+    return new Intl.DateTimeFormat(locale.value, { dateStyle: "medium", timeStyle: "short", timeZone: props.order.customer_timezone || undefined }).format(new Date(props.order.timelimit));
 });
 const paymentCountdown = computed(() => {
     const remaining = Math.max(0, new Date(props.order.timelimit || 0).getTime() - now.value);
@@ -242,14 +242,6 @@ const statusDates = computed(() => {
                             </Link>
                             <h1 class="text-2xl font-bold text-foreground">{{ t("labels.order.order_number", { id: order.code }) }}</h1>
                             <p class="text-sm text-muted-foreground">{{ formatDate(order.created_at, dateTimeFormat) }}</p>
-                            <div
-                                v-if="order.billing_status === 'pending' && paymentDeadline"
-                                class="flex flex-wrap items-baseline gap-x-1 text-sm font-semibold"
-                                :class="isPaymentExpired ? 'text-destructive' : 'text-amber-700 dark:text-amber-300'"
-                            >
-                                <span>{{ t('labels.order.payment_deadline') }}:</span>
-                                <span>{{ paymentDeadline }} · {{ t('labels.order.payment_countdown', { time: paymentCountdown }) }}</span>
-                            </div>
                         </div>
                         <div class="flex items-center gap-4">
                             <span class="rounded-full border px-6 py-2 text-sm font-semibold" :class="getOrderStatusColor(order.status)">
@@ -260,15 +252,76 @@ const statusDates = computed(() => {
 
 
 
-                    <div class="grid grid-cols-1 gap-8 lg:grid-cols-12">
-                        <!-- Items & Shipping -->
-                        <div class="space-y-6 lg:col-span-8">
-                            <!-- Delivery (Kurir Toko) -->
-                            <Card as="section" v-if="hasDelivery" class="space-y-4 rounded-xl p-6 md:p-8">
-                                <div class="flex items-center gap-3 text-primary">
-                                    <Truck class="h-5 w-5" />
-                                    <h2 class="text-sm font-bold text-foreground">{{ t("labels.order.shipping_details") }}</h2>
+                    <div class="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:grid-rows-[auto_1fr] lg:gap-x-8">
+                        <!-- Payment Section -->
+                        <section class="min-w-0 space-y-5 rounded-xl border border-border bg-background p-6 shadow-sm md:p-8 lg:col-span-4 lg:col-start-9 lg:row-start-1">
+                            <div class="flex items-center gap-3 border-b border-border pb-4 text-primary">
+                                <CreditCard class="h-5 w-5" />
+                                <h2 class="text-sm font-bold text-foreground">{{ t("labels.order.payment") }}</h2>
+                            </div>
+                            <div class="space-y-3 text-sm text-muted-foreground">
+                                <div class="flex justify-between">
+                                    <span>{{ t('labels.order.payment_method') }}</span>
+                                    <span class="font-semibold text-foreground">{{ getPaymentLabel() }}</span>
                                 </div>
+                                <div v-if="order.billing_status" class="flex flex-wrap items-center justify-between gap-2">
+                                    <span>{{ t('labels.order.billing_status_label') }}</span>
+                                    <span
+                                        class="inline-flex rounded-full px-3 py-1 text-xs font-semibold"
+                                        :class="getOrderBillingStatusColor(order.billing_status)"
+                                    >
+                                        {{ getOrderBillingStatusLabel(order.billing_status, t) }}
+                                    </span>
+                                </div>
+                                <div
+                                    v-if="order.billing_status === 'pending' && paymentDeadline"
+                                    class="space-y-1 rounded-lg border p-3 text-foreground"
+                                    :class="isPaymentExpired ? 'border-destructive/30 bg-destructive/10' : 'border-primary/25 bg-primary/10'"
+                                >
+                                    <p class="font-semibold">{{ t('labels.order.payment_deadline') }}</p>
+                                    <time :datetime="order.timelimit">{{ paymentDeadline }}</time>
+                                    <p class="font-bold tabular-nums" :class="{ 'text-destructive': isPaymentExpired }">
+                                        {{ isPaymentExpired
+                                            ? t('labels.order.payment_deadline_passed')
+                                            : t('labels.order.payment_countdown', { time: paymentCountdown }) }}
+                                    </p>
+                                </div>
+                                <div v-if="order.installment_plan" class="flex justify-between">
+                                    <span>{{ t('labels.order.monthly_amount') }}</span>
+                                    <span class="font-semibold text-foreground">{{ formatCurrency(order.installment_plan.monthly_amount) }}</span>
+                                </div>
+                            </div>
+                            <div v-if="order.status === 'packed'" class="space-y-5 border-t border-border pt-5">
+                                <Button
+                                    v-if="canResumeMidtransPayment"
+                                    type="button"
+                                    variant="primary"
+                                    size="lg"
+                                    block
+                                    :icon="ArrowRight"
+                                    icon-position="right"
+                                    :loading="isStartingPayment"
+                                    @click="resumeMidtransPayment"
+                                >
+                                    {{ t('labels.order.payment_actions.resume') }}
+                                </Button>
+                                <Button
+                                    @click="cancelOrder"
+                                    class="w-full rounded-xl border border-destructive/30 bg-destructive/10 py-3 text-sm font-semibold text-destructive transition-all hover:bg-destructive/15 hover:text-destructive active:scale-[0.98]"
+                                >
+                                    {{ t('labels.order.cancel') }}
+                                </Button>
+                            </div>
+                        </section>
+
+                        <!-- Items & Shipping -->
+                        <div class="min-w-0 space-y-6 lg:col-span-8 lg:col-start-1 lg:row-span-2 lg:row-start-1">
+                            <!-- Delivery (Kurir Toko) -->
+                            <Card as="section" v-if="hasDelivery" class="rounded-xl bg-background p-6 text-foreground md:p-8">
+                                <h2 class="mb-6 flex items-center gap-2 border-b border-border pb-4 text-base font-bold text-foreground">
+                                    <Truck class="h-5 w-5 text-primary" aria-hidden="true" />
+                                    {{ t("labels.order.shipping_details") }}
+                                </h2>
 
                                 <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
                                     <div class="space-y-2">
@@ -371,7 +424,7 @@ const statusDates = computed(() => {
                             </section>
 
                             <!-- Items Section -->
-                            <section class="rounded-xl border border-border bg-background p-6 shadow-sm md:p-8">
+                            <Card as="section" class="rounded-xl bg-background p-6 text-foreground md:p-8">
                                 <h2 class="mb-6 border-b border-border pb-4 text-base font-bold text-foreground">{{ t("labels.order.items_title") }}</h2>
                                 <div class="space-y-6">
                                     <div v-for="group in getGroupedProducts()" :key="group.warehouse_id" class="space-y-4">
@@ -425,59 +478,11 @@ const statusDates = computed(() => {
                                 <p v-else-if="order.status === 'completed'" class="mt-8 text-center text-sm font-medium text-primary">
                                     {{ t('labels.order.review.all_submitted') }}
                                 </p>
-                            </section>
+                            </Card>
                         </div>
 
-                        <!-- Payment & Totals -->
-                        <div class="space-y-6 lg:col-span-4">
-                            <!-- Payment Section -->
-                            <section class="space-y-5 rounded-xl border border-border bg-background p-6 shadow-sm md:p-8">
-                                <div class="flex items-center gap-3 border-b border-border pb-4 text-primary">
-                                    <CreditCard class="h-5 w-5" />
-                                    <h2 class="text-sm font-bold text-foreground">{{ t("labels.order.payment") }}</h2>
-                                </div>
-                                <div class="space-y-3 text-sm text-muted-foreground">
-                                    <div class="flex justify-between">
-                                        <span>{{ t('labels.order.payment_method') }}</span>
-                                        <span class="font-semibold text-foreground">{{ getPaymentLabel() }}</span>
-                                    </div>
-                                    <div v-if="order.billing_status" class="flex items-center justify-between gap-4">
-                                        <span>{{ t('labels.order.billing_status_label') }}</span>
-                                        <span
-                                            class="inline-flex whitespace-nowrap rounded-full px-3 py-1 text-xs font-semibold"
-                                            :class="getOrderBillingStatusColor(order.billing_status)"
-                                        >
-                                            {{ getOrderBillingStatusLabel(order.billing_status, t) }}
-                                        </span>
-                                    </div>
-                                    <div v-if="order.installment_plan" class="flex justify-between">
-                                        <span>{{ t('labels.order.monthly_amount') }}</span>
-                                        <span class="font-semibold text-foreground">{{ formatCurrency(order.installment_plan.monthly_amount) }}</span>
-                                    </div>
-                                </div>
-                                <div v-if="order.status === 'packed'" class="space-y-5 border-t border-border pt-5">
-                                    <Button
-                                        v-if="canResumeMidtransPayment"
-                                        type="button"
-                                        variant="primary"
-                                        size="lg"
-                                        block
-                                        :icon="ArrowRight"
-                                        icon-position="right"
-                                        :loading="isStartingPayment"
-                                        @click="resumeMidtransPayment"
-                                    >
-                                        {{ t('labels.order.payment_actions.resume') }}
-                                    </Button>
-                                    <Button
-                                        @click="cancelOrder"
-                                        class="w-full rounded-xl border border-destructive/30 bg-destructive/10 py-3 text-sm font-semibold text-destructive transition-all hover:bg-destructive/15 hover:text-destructive active:scale-[0.98]"
-                                    >
-                                        {{ t('labels.order.cancel') }}
-                                    </Button>
-                                </div>
-                            </section>
-
+                        <!-- Totals & Vouchers -->
+                        <div class="min-w-0 space-y-6 lg:col-span-4 lg:col-start-9 lg:row-start-2">
                             <!-- Totals Section -->
                             <section class="space-y-5 rounded-xl bg-foreground p-6 text-primary-foreground shadow-lg md:p-8">
                                 <h2 class="border-b border-primary-foreground/10 pb-4 text-sm font-bold text-primary-foreground/70">{{ t("labels.order.summary_title") }}</h2>

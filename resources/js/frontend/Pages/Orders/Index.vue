@@ -124,12 +124,13 @@ const isExpired = (dateString) => {
                                 v-for="tab in tabs"
                                 :key="tab"
                                 type="button"
-                                class="inline-flex items-center gap-2 rounded-full border px-4 py-2 text-xs font-semibold whitespace-nowrap transition-all"
+                                class="inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-xs font-semibold whitespace-nowrap transition-all"
                                 :class="
                                     activeTab === tab
                                         ? 'border-[#fa8456] bg-[#fff5f0] text-[#fa8456]'
                                         : 'border-[#e8e6ef] bg-white text-[#6b5a4d] hover:bg-[#f5f3fc]'
                                 "
+                                :aria-pressed="activeTab === tab"
                                 @click="switchTab(tab)"
                             >
                                 <span>{{ getOrderStatusLabel(tab, t) }}</span>

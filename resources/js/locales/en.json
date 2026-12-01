@@ -788,6 +788,7 @@
         "password_description": "Use a strong password to keep your account secure.",
         "current_password": "Current Password",
         "profile_photo": "Profile Photo",
+        "change_profile_photo": "Change profile photo",
         "photo_requirements": "JPEG, PNG or WEBP. Max 2MB.",
         "balance": "Balance",
         "balance_heading": "Wallet Balance",
@@ -1245,7 +1246,8 @@
         },
         "order": {
             "payment_deadline": "Payment deadline",
-            "payment_countdown": "Time remaining: {time}"
+            "payment_countdown": "Time remaining: {time}",
+            "payment_deadline_passed": "The payment deadline has passed"
         }
     }
 }

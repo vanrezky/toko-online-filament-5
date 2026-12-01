@@ -251,7 +251,7 @@ const dateFormat = { year: "numeric", month: "short", day: "numeric" };
                     <!-- OVERVIEW SECTION -->
                     <div v-if="activeSection === 'overview'" class="space-y-6">
                         <!-- Stats Grid -->
-                        <div class="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2">
+                        <div class="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2" :class="balanceEnabled ? 'lg:grid-cols-3' : ''">
                             <div
                                 v-if="balanceEnabled"
                                 class="border-border bg-background flex h-full flex-col rounded-2xl border p-5 shadow-sm transition-shadow hover:shadow-md"
@@ -266,10 +266,10 @@ const dateFormat = { year: "numeric", month: "short", day: "numeric" };
                                                 t("labels.account.balance")
                                             }}</span>
                                         </div>
-                                        <h3 class="text-foreground text-3xl font-bold">{{ formatCurrency(user.balance || 0, localeCode) }}</h3>
+                                        <h3 class="text-foreground break-words text-3xl font-bold">{{ formatCurrency(user.balance || 0, localeCode) }}</h3>
                                     </div>
                                 </div>
-                                <div class="border-border/60 mt-4 border-t pt-3">
+                                <div class="border-border/60 mt-auto border-t pt-3">
                                     <p class="text-muted-foreground line-clamp-2 text-sm leading-5">{{ t("labels.account.balance_description") }}</p>
                                 </div>
                             </div>
@@ -328,7 +328,7 @@ const dateFormat = { year: "numeric", month: "short", day: "numeric" };
                                                     t("labels.address.default_badge")
                                                 }}</span>
                                             </div>
-                                            <p class="text-muted-foreground line-clamp-2 text-sm">
+                                            <p class="text-muted-foreground break-words text-sm">
                                                 {{ featuredAddress.address }}, {{ featuredAddress.village_name }},
                                                 {{ featuredAddress.sub_district_name }}
                                             </p>
@@ -485,29 +485,29 @@ const dateFormat = { year: "numeric", month: "short", day: "numeric" };
                             <div
                                 v-for="address in addresses || []"
                                 :key="address.id"
-                                class="border-border bg-background rounded-2xl border p-6 shadow-sm transition-shadow hover:shadow-md"
-                                :class="address.is_featured ? 'ring-primary ring-2' : ''"
+                                class="bg-background rounded-xl border p-4 shadow-sm sm:p-5"
+                                :class="address.is_featured ? 'border-primary/50' : 'border-border'"
                             >
-                                <div class="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
-                                    <div class="space-y-2">
-                                        <div class="flex items-center gap-2">
-                                            <h3 class="text-foreground font-bold">{{ address.name }}</h3>
+                                <div class="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+                                    <div class="min-w-0 space-y-1">
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <h3 class="text-foreground break-words font-bold">{{ address.name }}</h3>
                                             <span
                                                 v-if="address.is_featured"
-                                                class="from-primary to-primary/80 text-primary-foreground rounded-full bg-gradient-to-r px-3 py-1 text-xs font-bold shadow-sm"
+                                                class="bg-primary/10 text-primary rounded-md px-2 py-0.5 text-xs font-semibold"
                                                 >{{ t("labels.address.default_badge") }}</span
                                             >
                                         </div>
                                         <p class="text-primary text-sm font-medium">{{ address.phone }}</p>
-                                        <p class="text-muted-foreground text-sm">
+                                        <p class="text-muted-foreground break-words text-sm">
                                             {{ address.address }}<br />
                                             {{ address.village_name }}, {{ address.sub_district_name }}, {{ address.district_name }}<br />
                                             {{ address.province_name }} {{ address.postal_code }}
                                         </p>
                                     </div>
 
-                                    <div class="flex flex-wrap items-center gap-2">
-                                        <span class="bg-secondary/40 text-muted-foreground rounded-xl px-3 py-2 text-xs font-semibold">
+                                    <div class="border-border/60 flex flex-wrap items-center gap-2 border-t pt-3 md:shrink-0 md:border-0 md:pt-0">
+                                        <span class="bg-secondary/40 text-muted-foreground rounded-md px-2 py-1 text-xs font-medium">
                                             {{
                                                 address.source_type === "school_unit"
                                                     ? t("labels.address.synced_from_admin")
