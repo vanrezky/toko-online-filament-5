@@ -267,8 +267,8 @@ final class CheckoutService
      * @param array{
      *     address_id: int|null,
      *     shipping_methods: array<string, array{price: float, weight: float, courier_code: string, courier_name: string, estimation: ?string}>,
-     *     payment_type: 'full'|'installment'|'balance',
-     *     payment_method: ?string,
+     *     payment_type: 'full'|'installment'|null,
+     *     payment_method: 'midtrans'|'saldo'|'limit_kredit',
      *     timezone: ?string,
      *     installment_plan_id: int|null,
      *     notes: ?string,
@@ -279,6 +279,8 @@ final class CheckoutService
     {
 
         $isMidtransPayment = $data['payment_method'] === 'midtrans';
+        $isBalancePayment = $data['payment_method'] === 'saldo';
+        $isFullCreditPayment = $data['payment_method'] === 'limit_kredit' && $data['payment_type'] === 'full';
         $customerTimezone = $customer->timezone ?: config('app.timezone', 'UTC');
 
         if ($data['timezone'] !== null) {
@@ -293,12 +295,9 @@ final class CheckoutService
             throw new CheckoutException('midtrans_unavailable');
         }
 
-        if ($isMidtransPayment && $data['payment_type'] !== 'full') {
-            throw new CheckoutException('midtrans_only_full');
-        }
         $cartItemUuids = $data['cart_item_ids'];
 
-        if ($data['payment_type'] === 'balance' && ! $this->generalSettings->balance_enabled) {
+        if ($isBalancePayment && ! $this->generalSettings->balance_enabled) {
             throw new CheckoutException('balance_disabled');
         }
         try {
@@ -389,11 +388,11 @@ final class CheckoutService
             throw new CheckoutException('installment_minimum', ['minimum' => $installmentMinOrderAmount]);
         }
 
-        if ($data['payment_type'] === 'balance' && (float) $customer->balance < $grandTotal) {
+        if ($isBalancePayment && (float) $customer->balance < $grandTotal) {
             throw new CheckoutException('balance_insufficient', ['available_balance' => (float) $customer->balance, 'required' => $grandTotal]);
         }
 
-        if (! $isMidtransPayment && $data['payment_type'] === 'full' && ! $this->creditLimitService->canCreateFullBilling($customer, $grandTotal)) {
+        if ($isFullCreditPayment && ! $this->creditLimitService->canCreateFullBilling($customer, $grandTotal)) {
             throw new CheckoutException('credit_limit_insufficient', ['remaining_limit' => (float) $customer->remaining_credit_limit, 'required' => $grandTotal]);
         }
 
@@ -410,7 +409,7 @@ final class CheckoutService
         $billingDueDay = (int) ($this->generalSettings->billing_due_day ?? 5);
         $billingDueMonthOffset = (int) ($this->generalSettings->billing_due_month_offset ?? 1);
 
-        $transaction = DB::transaction(function () use ($customer, $customerTimezone, $cartItemUuids, $totalShippingCost, $totalWeight, $address, $shippingDetails, $billingCutoffDay, $billingDueDay, $billingDueMonthOffset, $isMidtransPayment, $data): Transaction {
+        $transaction = DB::transaction(function () use ($customer, $customerTimezone, $cartItemUuids, $totalShippingCost, $totalWeight, $address, $shippingDetails, $billingCutoffDay, $billingDueDay, $billingDueMonthOffset, $isMidtransPayment, $isBalancePayment, $isFullCreditPayment, $data): Transaction {
             try {
                 $lockedCart = $this->checkoutRepository->lockCart($customer);
             } catch (ModelNotFoundException) {
@@ -450,11 +449,11 @@ final class CheckoutService
                 throw new CheckoutException('installment_minimum', ['minimum' => $installmentMinOrderAmount]);
             }
 
-            if ($data['payment_type'] === 'balance' && ! $this->generalSettings->balance_enabled) {
+            if ($isBalancePayment && ! $this->generalSettings->balance_enabled) {
                 throw new CheckoutException('balance_disabled');
             }
 
-            if (! $isMidtransPayment && $data['payment_type'] === 'full' && ! $this->creditLimitService->canCreateFullBilling($customer, $grandTotal)) {
+            if ($isFullCreditPayment && ! $this->creditLimitService->canCreateFullBilling($customer, $grandTotal)) {
                 throw new CheckoutException('credit_limit_insufficient', ['remaining_limit' => (float) $customer->remaining_credit_limit, 'required' => $grandTotal]);
             }
 
@@ -468,7 +467,7 @@ final class CheckoutService
 
             $billingDueDate = null;
 
-            if ($data['payment_type'] === 'full' && ! $isMidtransPayment) {
+            if ($isFullCreditPayment) {
                 $cycleMonthKey = $this->billingCycleService->resolveCycleMonthKey(now(), $billingCutoffDay);
                 $billingDueDate = $this->billingCycleService->resolveDueDate($cycleMonthKey, $billingDueDay, $billingDueMonthOffset);
             }
@@ -478,15 +477,12 @@ final class CheckoutService
                 'customer_address_id' => $address?->id,
                 'weight' => $totalWeight,
                 'shipping_cost' => $roundedAmounts['shipping_cost'],
-                'payment_method' => match ($data['payment_type']) {
-                    'balance' => 'saldo',
-                    default => $isMidtransPayment ? 'midtrans' : 'limit_kredit',
-                },
-                'payment_type' => $isMidtransPayment ? null : ($data['payment_type'] === 'installment' ? 'installment' : 'full'),
+                'payment_method' => $data['payment_method'],
+                'payment_type' => $data['payment_type'],
                 'billing_due_date' => $billingDueDate,
-                'billing_status' => match ($data['payment_type']) {
-                    'full' => 'pending',
-                    'balance' => 'paid',
+                'billing_status' => match (true) {
+                    $isMidtransPayment, $isFullCreditPayment => 'pending',
+                    $isBalancePayment => 'paid',
                     default => 'not_applicable',
                 },
                 'installment_plan_id' => $data['payment_type'] === 'installment' ? $data['installment_plan_id'] : null,
@@ -586,7 +582,7 @@ final class CheckoutService
                 $this->installmentService->createInstallment($transaction, $plan);
             }
 
-            if ($data['payment_type'] === 'balance') {
+            if ($isBalancePayment) {
                 $this->balanceService->pay($transaction);
             }
 
@@ -599,7 +595,7 @@ final class CheckoutService
         });
 
         $payment = [
-            'provider' => $data['payment_type'],
+            'provider' => $data['payment_method'],
             'payment_url' => null,
             'snap_token' => null,
             'client_key' => null,

@@ -55,7 +55,6 @@ const { t } = useI18n();
 const form = useForm({
     address_id: props.addresses?.find((a) => a.is_featured)?.id || props.addresses?.[0]?.id || null,
     shipping_methods: {},
-    payment_method: null,
     notes: "",
     cart_item_ids: props.cartItemIds || null,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || null,
@@ -76,7 +75,18 @@ const isAddressFormOpen = ref(false);
 const editingAddress = ref(null);
 let existingAddressIds;
 const selectedAddress = computed(() => props.addresses?.find((address) => address.id === form.address_id));
-const selectedPaymentType = ref("full");
+const selectedPaymentOption = ref("credit_full");
+const selectedPaymentMethod = computed(() => {
+    if (selectedPaymentOption.value === "midtrans" || selectedPaymentOption.value === "saldo") {
+        return selectedPaymentOption.value;
+    }
+
+    return "limit_kredit";
+});
+const selectedPaymentType = computed(() => {
+    if (selectedPaymentMethod.value === "midtrans") return null;
+    return selectedPaymentOption.value === "credit_installment" ? "installment" : "full";
+});
 const selectedInstallmentPlan = ref(null);
 const installmentCalculations = ref(null);
 const isLoadingInstallment = ref(false);
@@ -290,32 +300,6 @@ const isInstallmentEligible = computed(() => {
     return grandTotal.value >= installmentMinOrderAmount.value;
 });
 
-const selectPaymentType = (type) => {
-    selectedPaymentType.value = type;
-    form.payment_method = null;
-    if (type === "full") {
-        selectedInstallmentPlan.value = null;
-    }
-};
-
-const selectMidtrans = () => {
-    selectedPaymentType.value = "full";
-    selectedInstallmentPlan.value = null;
-    form.payment_method = "midtrans";
-};
-
-const selectedPaymentOption = computed({
-    get: () => (form.payment_method === "midtrans" ? "midtrans" : selectedPaymentType.value),
-    set: (option) => {
-        if (option === "midtrans") {
-            selectMidtrans();
-            return;
-        }
-
-        selectPaymentType(option);
-    },
-});
-
 const calculateInstallments = async () => {
     isLoadingInstallment.value = true;
     try {
@@ -331,7 +315,7 @@ const calculateInstallments = async () => {
 watch(selectedPaymentType, (type) => {
     if (type === "installment") {
         if (!isInstallmentEligible.value) {
-            selectedPaymentType.value = "full";
+            selectedPaymentOption.value = "credit_full";
             return;
         }
 
@@ -344,7 +328,7 @@ watch(selectedPaymentType, (type) => {
 
 watch(isInstallmentEligible, (eligible) => {
     if (!eligible && selectedPaymentType.value === "installment") {
-        selectedPaymentType.value = "full";
+        selectedPaymentOption.value = "credit_full";
         selectedInstallmentPlan.value = null;
         installmentCalculations.value = null;
     }
@@ -361,10 +345,10 @@ const isOverLimit = computed(() => {
     }
 
     // For full payment, check if grandTotal exceeds limit
-    if (selectedPaymentType.value === "full" && form.payment_method !== "midtrans") {
+    if (selectedPaymentMethod.value === "limit_kredit" && selectedPaymentType.value === "full") {
         return grandTotal.value > creditLimitRemaining.value;
     }
-    if (selectedPaymentType.value === "balance") {
+    if (selectedPaymentMethod.value === "saldo") {
         return false;
     }
 
@@ -381,7 +365,7 @@ const canSubmitOrder = computed(() => {
     if (isOverLimit.value) {
         return false;
     }
-    if (selectedPaymentType.value === "balance" && !isBalanceSufficient.value) {
+    if (selectedPaymentMethod.value === "saldo" && !isBalanceSufficient.value) {
         return false;
     }
     return (
@@ -421,6 +405,7 @@ const submitOrder = async () => {
     try {
         const submitData = {
             ...form.data(),
+            payment_method: selectedPaymentMethod.value,
             payment_type: selectedPaymentType.value,
             installment_plan_id: selectedInstallmentPlan.value?.id || null,
         };
@@ -754,7 +739,7 @@ const applyVoucher = async () => {
                                     v-if="isBalanceEnabled"
                                     class="flex min-w-0 items-start gap-3 rounded-xl border p-3 transition-colors"
                                     :class="[
-                                        selectedPaymentOption === 'balance' ? 'border-primary bg-primary/5' : 'border-border bg-background',
+                                        selectedPaymentOption === 'saldo' ? 'border-primary bg-primary/5' : 'border-border bg-background',
                                         !isBalanceSufficient
                                             ? 'cursor-not-allowed opacity-60'
                                             : 'hover:border-primary/50 hover:bg-secondary/40 cursor-pointer',
@@ -763,7 +748,7 @@ const applyVoucher = async () => {
                                     <FormRadio
                                         type="radio"
                                         name="checkout_payment_method"
-                                        value="balance"
+                                        value="saldo"
                                         v-model="selectedPaymentOption"
                                         :disabled="!isBalanceSufficient"
                                         class="mt-0.5 h-5 w-5"
@@ -785,7 +770,7 @@ const applyVoucher = async () => {
                                 <label
                                     class="flex min-w-0 cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors"
                                     :class="
-                                        selectedPaymentOption === 'full'
+                                        selectedPaymentOption === 'credit_full'
                                             ? 'border-primary bg-primary/5'
                                             : 'border-border bg-background hover:border-primary/50 hover:bg-secondary/40'
                                     "
@@ -793,7 +778,7 @@ const applyVoucher = async () => {
                                     <FormRadio
                                         type="radio"
                                         name="checkout_payment_method"
-                                        value="full"
+                                        value="credit_full"
                                         v-model="selectedPaymentOption"
                                         class="mt-0.5 h-5 w-5"
                                     />
@@ -811,7 +796,7 @@ const applyVoucher = async () => {
                                 <label
                                     class="flex min-w-0 items-start gap-3 rounded-xl border p-3 transition-colors"
                                     :class="[
-                                        selectedPaymentOption === 'installment' ? 'border-primary bg-primary/5' : 'border-border bg-background',
+                                        selectedPaymentOption === 'credit_installment' ? 'border-primary bg-primary/5' : 'border-border bg-background',
                                         !isInstallmentEligible
                                             ? 'cursor-not-allowed opacity-60'
                                             : 'hover:border-primary/50 hover:bg-secondary/40 cursor-pointer',
@@ -820,7 +805,7 @@ const applyVoucher = async () => {
                                     <FormRadio
                                         type="radio"
                                         name="checkout_payment_method"
-                                        value="installment"
+                                        value="credit_installment"
                                         v-model="selectedPaymentOption"
                                         :disabled="!isInstallmentEligible"
                                         class="mt-0.5 h-5 w-5"

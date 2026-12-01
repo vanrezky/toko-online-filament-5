@@ -76,7 +76,7 @@ class TransactionResource extends Resource
                             ->disabled(),
                         TextInput::make('payment_type')
                             ->label(__('admin/transaction-resource.fields.payment_type'))
-                            ->formatStateUsing(fn (?string $state): string => self::getPaymentTypeLabel($state))
+                            ->formatStateUsing(fn (?string $state, ?Transaction $record): string => self::getPaymentTypeLabel($state, $record?->payment_method))
                             ->disabled()
                             ->dehydrated(false),
                         Select::make('status')
@@ -711,12 +711,13 @@ class TransactionResource extends Resource
         ];
     }
 
-    public static function getPaymentTypeLabel(?string $paymentType): string
+    public static function getPaymentTypeLabel(?string $paymentType, ?string $paymentMethod = null): string
     {
         return match ($paymentType) {
-            'balance' => __('admin/transaction-resource.payment_types.balance'),
             'installment' => __('admin/transaction-resource.payment_types.installment'),
-            'full' => __('admin/transaction-resource.payment_types.full'),
+            'full' => $paymentMethod === 'saldo'
+                ? __('admin/transaction-resource.payment_types.balance')
+                : __('admin/transaction-resource.payment_types.full'),
             null => __('messages.midtrans_channel_pending'),
             default => strtoupper(str_replace('_', ' ', $paymentType)),
         };

@@ -43,6 +43,27 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
         parent::tearDown();
     }
 
+    public function test_checkout_rejects_legacy_and_invalid_payment_pairs(): void
+    {
+        $customer = $this->createCustomer(1_000_000);
+        $this->actingAs($customer, 'customer');
+
+        foreach ([
+            [['payment_type' => 'full'], 'payment_method'],
+            [['payment_method' => 'saldo', 'payment_type' => 'balance'], 'payment_type'],
+            [['payment_method' => 'saldo', 'payment_type' => 'installment'], 'payment_type'],
+            [['payment_method' => 'limit_kredit', 'payment_type' => null], 'payment_type'],
+            [['payment_method' => 'midtrans', 'payment_type' => 'qris'], 'payment_type'],
+            [['payment_method' => 'midtrans', 'payment_type' => 'full'], 'payment_type'],
+        ] as [$payment, $invalidField]) {
+            $this->postJson(route('frontend.checkout.store'), $payment + [
+                'shipping_methods' => [['courier_code' => 'pickup']],
+            ])->assertUnprocessable()->assertJsonValidationErrors($invalidField);
+        }
+
+        $this->assertDatabaseCount('transactions', 0);
+    }
+
     public function test_full_checkout_reduces_remaining_credit_limit(): void
     {
         Queue::fake();
@@ -83,13 +104,14 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
                         'estimation' => '1-2 hari',
                     ],
                 ],
+                'payment_method' => 'limit_kredit',
                 'payment_type' => 'full',
                 'notes' => 'test',
             ]);
 
         $response->assertOk()
             ->assertJson(['success' => true])
-            ->assertJsonPath('payment.provider', 'full');
+            ->assertJsonPath('payment.provider', 'limit_kredit');
 
         $transaction = Transaction::query()->where('customer_id', $customer->id)->latest('id')->first();
         $this->assertNotNull($transaction);
@@ -141,6 +163,7 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
                     'estimation' => '1-2 hari',
                 ],
             ],
+            'payment_method' => 'limit_kredit',
             'payment_type' => 'full',
         ]);
 
@@ -193,6 +216,7 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
                         'estimation' => '1-2 hari',
                     ],
                 ],
+                'payment_method' => 'limit_kredit',
                 'payment_type' => 'full',
                 'notes' => 'test',
             ]);
@@ -243,6 +267,7 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
                         'estimation' => '1-2 hari',
                     ],
                 ],
+                'payment_method' => 'limit_kredit',
                 'payment_type' => 'full',
                 'notes' => 'credit enforcement disabled',
             ]);
@@ -318,6 +343,7 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
                         'estimation' => '1-2 hari',
                     ],
                 ],
+                'payment_method' => 'limit_kredit',
                 'payment_type' => 'full',
                 'notes' => 'mixed outstanding test',
             ]);
@@ -369,6 +395,7 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
                         'estimation' => '1-2 hari',
                     ],
                 ],
+                'payment_method' => 'limit_kredit',
                 'payment_type' => 'full',
                 'notes' => 'cycle current month test',
             ]);
@@ -419,6 +446,7 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
                         'estimation' => '1-2 hari',
                     ],
                 ],
+                'payment_method' => 'limit_kredit',
                 'payment_type' => 'full',
                 'notes' => 'cycle next month test',
             ]);
@@ -481,6 +509,7 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
                         'estimation' => '1-2 hari',
                     ],
                 ],
+                'payment_method' => 'limit_kredit',
                 'payment_type' => 'full',
             ]);
 
@@ -546,6 +575,7 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
             'cart_item_ids' => null,
             'address_id' => $address->id,
             'shipping_methods' => $this->shippingMethods($warehouse, 1_000),
+            'payment_method' => 'limit_kredit',
             'payment_type' => 'full',
         ]);
 
@@ -601,12 +631,13 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
         $response = $this->actingAs($customer, 'customer')->postJson(route('frontend.checkout.store'), [
             'address_id' => $address->id,
             'shipping_methods' => $this->shippingMethods($warehouse, 500),
+            'payment_method' => 'limit_kredit',
             'payment_type' => 'full',
         ]);
 
         $response->assertOk()
             ->assertJson(['success' => true])
-            ->assertJsonPath('payment.provider', 'full');
+            ->assertJsonPath('payment.provider', 'limit_kredit');
 
         $transaction = Transaction::query()->where('customer_id', $customer->id)->latest('id')->firstOrFail();
         $this->assertDatabaseHas('flashsale_reservations', [
@@ -643,10 +674,11 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
         $response = $this->actingAs($customer, 'customer')->postJson(route('frontend.checkout.store'), [
             'address_id' => $address->id,
             'shipping_methods' => $this->shippingMethods($warehouse, 500),
-            'payment_type' => 'balance',
+            'payment_method' => 'saldo',
+            'payment_type' => 'full',
         ]);
 
-        $response->assertOk()->assertJsonPath('payment.provider', 'balance');
+        $response->assertOk()->assertJsonPath('payment.provider', 'saldo');
         $transaction = Transaction::query()->where('customer_id', $customer->id)->latest('id')->firstOrFail();
         $this->assertSame('saldo', $transaction->payment_method);
         $this->assertSame('full', $transaction->payment_type);
@@ -694,13 +726,14 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
         $response = $this->actingAs($customer, 'customer')->postJson(route('frontend.checkout.store'), [
             'address_id' => $address->id,
             'shipping_methods' => $this->shippingMethods($warehouse, 1_000),
+            'payment_method' => 'limit_kredit',
             'payment_type' => 'installment',
             'installment_plan_id' => $plan->id,
         ]);
 
         $response->assertOk()
             ->assertJson(['success' => true])
-            ->assertJsonPath('payment.provider', 'installment');
+            ->assertJsonPath('payment.provider', 'limit_kredit');
 
         $transaction = Transaction::query()->where('customer_id', $customer->id)->latest('id')->firstOrFail();
         $installment = Installment::query()->where('transaction_id', $transaction->id)->firstOrFail();
@@ -743,6 +776,7 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
             'cart_item_ids' => [$selectedItem->uuid],
             'address_id' => $address->id,
             'shipping_methods' => $this->shippingMethods($warehouse, 500),
+            'payment_method' => 'limit_kredit',
             'payment_type' => 'full',
         ]);
 
@@ -783,6 +817,7 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
             'cart_item_ids' => [$otherItem->uuid],
             'address_id' => $address->id,
             'shipping_methods' => $this->shippingMethods($warehouse, 500),
+            'payment_method' => 'limit_kredit',
             'payment_type' => 'full',
         ]);
 
@@ -819,6 +854,7 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
         $response = $this->actingAs($customer, 'customer')->postJson(route('frontend.checkout.store'), [
             'address_id' => $address->id,
             'shipping_methods' => $this->shippingMethods($warehouse, 1_000),
+            'payment_method' => 'limit_kredit',
             'payment_type' => 'full',
         ]);
 
@@ -869,6 +905,7 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
             [
                 'address_id' => $address->id,
                 'shipping_methods' => $this->shippingMethods($warehouse, 500),
+                'payment_method' => 'limit_kredit',
                 'payment_type' => 'full',
             ],
         );
@@ -921,6 +958,7 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
             [
                 'address_id' => $address->id,
                 'shipping_methods' => $this->shippingMethods($warehouse, 500),
+                'payment_method' => 'limit_kredit',
                 'payment_type' => 'full',
             ],
         );
@@ -978,6 +1016,7 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
             [
                 'address_id' => $firstAddress->id,
                 'shipping_methods' => $this->shippingMethods($warehouse, 500),
+                'payment_method' => 'limit_kredit',
                 'payment_type' => 'full',
             ],
         );
@@ -989,6 +1028,7 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
             [
                 'address_id' => $secondAddress->id,
                 'shipping_methods' => $this->shippingMethods($warehouse, 500),
+                'payment_method' => 'limit_kredit',
                 'payment_type' => 'full',
             ],
         );
@@ -1003,6 +1043,7 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
             [
                 'address_id' => $firstAddress->id,
                 'shipping_methods' => $this->shippingMethods($warehouse, 500),
+                'payment_method' => 'limit_kredit',
                 'payment_type' => 'full',
             ],
         );
@@ -1045,6 +1086,7 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
             [
                 'address_id' => $address->id,
                 'shipping_methods' => $this->shippingMethods($warehouse, 500),
+                'payment_method' => 'limit_kredit',
                 'payment_type' => 'full',
             ],
         );
@@ -1084,6 +1126,7 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
             [
                 'address_id' => $address->id,
                 'shipping_methods' => $this->shippingMethods($warehouse, 500),
+                'payment_method' => 'limit_kredit',
                 'payment_type' => 'full',
             ],
         );
@@ -1126,6 +1169,7 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
             [
                 'address_id' => $address->id,
                 'shipping_methods' => $this->shippingMethods($warehouse, 500),
+                'payment_method' => 'limit_kredit',
                 'payment_type' => 'full',
             ],
         );
@@ -1180,13 +1224,16 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
             [
                 'address_id' => $address->id,
                 'shipping_methods' => $this->shippingMethods($warehouse, 500),
-                'payment_type' => 'full',
+                'payment_type' => null,
                 'payment_method' => 'midtrans',
             ],
         );
 
         $response->assertOk();
         $transaction = Transaction::query()->where('customer_id', $customer->id)->latest('id')->firstOrFail();
+        $this->assertSame('midtrans', $transaction->payment_method);
+        $this->assertNull($transaction->payment_type);
+
         $gateway->shouldReceive('handleWebhook')->twice()->andReturn(new WebhookResult(
             success: true,
             action: WebhookResult::ACTION_PROCESS,

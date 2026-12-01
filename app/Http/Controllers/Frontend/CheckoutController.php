@@ -72,8 +72,14 @@ final class CheckoutController extends Controller
         $validated = $request->validate([
             'address_id' => 'nullable|exists:customer_addresses,id',
             'shipping_methods' => 'required|array',
-            'payment_type' => 'required|in:full,installment,balance',
-            'payment_method' => 'nullable|in:midtrans',
+            'payment_method' => 'required|in:midtrans,saldo,limit_kredit',
+            'payment_type' => [
+                'present',
+                'nullable',
+                'required_unless:payment_method,midtrans',
+                'prohibited_if:payment_method,midtrans',
+                $request->input('payment_method') === 'saldo' ? 'in:full' : 'in:full,installment',
+            ],
             'timezone' => 'nullable|string|max:64',
             'installment_plan_id' => 'nullable|exists:installment_plans,id',
             'notes' => 'nullable|string',
@@ -82,8 +88,8 @@ final class CheckoutController extends Controller
         $data = [
             'address_id' => isset($validated['address_id']) ? (int) $validated['address_id'] : null,
             'shipping_methods' => $this->normalizeShippingMethods($validated['shipping_methods']),
-            'payment_type' => (string) $validated['payment_type'],
-            'payment_method' => isset($validated['payment_method']) ? (string) $validated['payment_method'] : null,
+            'payment_type' => $validated['payment_type'],
+            'payment_method' => $validated['payment_method'],
             'timezone' => $request->filled('timezone') ? (string) $validated['timezone'] : null,
             'installment_plan_id' => isset($validated['installment_plan_id']) ? (int) $validated['installment_plan_id'] : null,
             'notes' => isset($validated['notes']) ? (string) $validated['notes'] : null,
@@ -174,7 +180,6 @@ final class CheckoutController extends Controller
 
         return match ($exception->errorKey) {
             'midtrans_unavailable' => response()->json(['error' => 'Midtrans tidak tersedia saat ini.'], 422),
-            'midtrans_only_full' => response()->json(['error' => 'Midtrans hanya tersedia untuk pembayaran penuh.'], 422),
             'payment_initiation_failed' => response()->json([
                 'success' => false,
                 'transaction_uuid' => $context['transaction_uuid'] ?? null,
