@@ -80,6 +80,8 @@ return [
 
     'sections' => [
         'order_information' => 'Informasi Pesanan',
+        'payment_summary' => 'Ringkasan Pembayaran',
+        'midtrans_history' => 'Riwayat ID Pesanan Midtrans',
         'order_summary' => 'Ringkasan Pesanan',
         'customer_information' => 'Informasi Pelanggan',
         'products' => 'Produk',
@@ -89,7 +91,18 @@ return [
         'additional_information' => 'Informasi Tambahan',
     ],
 
+    'midtrans_history' => [
+        'copy' => 'Salin',
+        'copy_id' => 'Salin ID :id',
+        'copy_failed' => 'ID gagal disalin',
+        'view_log' => 'Lihat Log Integrasi',
+        'log_unavailable' => 'Log integrasi tidak tersedia',
+        'log_denied' => 'Anda tidak memiliki akses ke log integrasi',
+    ],
+
     'entries' => [
+        'order_status' => 'Status Pesanan',
+        'billing_status' => 'Status Tagihan',
         'order_id' => 'ID Pesanan',
         'status' => 'Status',
         'order_date' => 'Tanggal Pesanan',

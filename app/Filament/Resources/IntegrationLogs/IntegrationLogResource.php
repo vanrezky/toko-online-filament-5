@@ -52,6 +52,11 @@ class IntegrationLogResource extends Resource
         return (bool) $user?->is_super_user || (bool) $user?->can('View:IntegrationLogs');
     }
 
+    public static function canView(Model $record): bool
+    {
+        return static::canViewAny() && parent::canView($record);
+    }
+
     public static function canCreate(): bool
     {
         return false;

@@ -4,6 +4,7 @@ namespace Tests\Feature\Platform\Integration;
 
 use App\Enums\TransactionBillingStatus;
 use App\Enums\TransactionStatus;
+use App\Filament\Resources\IntegrationLogs\IntegrationLogResource;
 use App\Filament\Resources\Transactions\Pages\ViewTransaction;
 use App\Models\Customer;
 use App\Models\CustomerAddress;
@@ -25,6 +26,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Mockery;
+use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 
 class MidtransGatewayIntegrationLoggingTest extends TestCase
@@ -472,11 +474,93 @@ class MidtransGatewayIntegrationLoggingTest extends TestCase
             'mode' => 'sandbox',
             'snap_token' => 'admin-must-not-see-this-token',
         ]);
+        $olderLog = $this->createMidtransLog($transaction, ['order_id' => $replacement->order_id]);
+        $replacementLog = $this->createMidtransLog($transaction, [
+            'transaction_details' => ['order_id' => $replacement->order_id],
+        ]);
+        $originalLog = $this->createMidtransLog($transaction, ['order_id' => $transaction->uuid]);
+        $otherTransaction = (new Transaction)->forceFill(['id' => $transaction->id + 1]);
+        $unrelatedLogs = [
+            $this->createMidtransLog($transaction, ['order_id' => $replacement->order_id], 'other'),
+            $this->createMidtransLog($otherTransaction, ['order_id' => $replacement->order_id]),
+            $this->createMidtransLog($transaction, ['order_id' => $replacement->order_id.'-other']),
+        ];
+
+        $this->actingAs(User::factory()->create(['is_super_user' => true]));
+
+        $page = Livewire::test(ViewTransaction::class, ['record' => $transaction->getRouteKey()])
+            ->assertSeeInOrder([
+                __('admin/transaction-resource.entries.order_status'),
+                __('admin/transaction-resource.sections.payment_summary'),
+                __('admin/transaction-resource.entries.billing_status'),
+                __('admin/transaction-resource.sections.midtrans_history'),
+                $replacement->order_id,
+                $transaction->uuid,
+                __('admin/transaction-resource.sections.products'),
+            ])
+            ->assertDontSee('admin-must-not-see-this-token');
+
+        foreach ([$replacementLog, $originalLog] as $log) {
+            $page->assertSee('href="'.IntegrationLogResource::getUrl('view', ['record' => $log]).'"', escape: false);
+        }
+
+        foreach ([$olderLog, ...$unrelatedLogs] as $log) {
+            $page->assertDontSee('href="'.IntegrationLogResource::getUrl('view', ['record' => $log]).'"', escape: false);
+        }
+    }
+
+    public function test_filament_shows_missing_logs_for_legacy_midtrans_orders_only(): void
+    {
+        $transaction = $this->createTransaction(false);
         $this->actingAs(User::factory()->create(['is_super_user' => true]));
 
         Livewire::test(ViewTransaction::class, ['record' => $transaction->getRouteKey()])
-            ->assertSeeInOrder([__('messages.midtrans_order_ids'), $replacement->order_id, $transaction->uuid])
-            ->assertDontSee('admin-must-not-see-this-token');
+            ->assertSeeInOrder([
+                __('admin/transaction-resource.sections.midtrans_history'),
+                $transaction->uuid,
+                __('admin/transaction-resource.midtrans_history.log_unavailable'),
+            ]);
+
+        $transaction->update(['payment_method' => 'balance']);
+
+        Livewire::test(ViewTransaction::class, ['record' => $transaction->getRouteKey()])
+            ->assertDontSee(__('admin/transaction-resource.sections.midtrans_history'));
+    }
+
+    public function test_filament_shows_midtrans_id_without_exposing_log_links_to_unauthorized_users(): void
+    {
+        $transaction = $this->createTransaction(false);
+        $log = $this->createMidtransLog($transaction, ['order_id' => $transaction->uuid]);
+        $user = User::factory()->create(['is_super_user' => false]);
+        $user->givePermissionTo(Permission::findOrCreate('View:Transaction', 'web'));
+        $this->actingAs($user);
+
+        Livewire::test(ViewTransaction::class, ['record' => $transaction->getRouteKey()])
+            ->assertSee($transaction->uuid)
+            ->assertSee(__('admin/transaction-resource.midtrans_history.log_denied'))
+            ->assertDontSee(IntegrationLogResource::getUrl('view', ['record' => $log]));
+
+        $user->givePermissionTo(Permission::findOrCreate('View:IntegrationLogs', 'web'));
+
+        Livewire::test(ViewTransaction::class, ['record' => $transaction->getRouteKey()])
+            ->assertSee(IntegrationLogResource::getUrl('view', ['record' => $log]))
+            ->assertDontSee(__('admin/transaction-resource.midtrans_history.log_denied'));
+    }
+
+    private function createMidtransLog(Transaction $transaction, array $body, string $provider = 'midtrans'): IntegrationLog
+    {
+        return IntegrationLog::query()->create([
+            'direction' => IntegrationLog::DIRECTION_OUTBOUND,
+            'provider' => $provider,
+            'type' => IntegrationLog::TYPE_API,
+            'endpoint' => 'test-payment',
+            'started_at' => now(),
+            'status' => IntegrationLog::STATUS_SUCCESS,
+            'correlation_id' => (string) Str::uuid(),
+            'request_body' => $body,
+            'subject_type' => $transaction->getMorphClass(),
+            'subject_id' => $transaction->getKey(),
+        ]);
     }
 
     public function test_verified_midtrans_bank_transfer_persists_bank_specific_payment_type(): void

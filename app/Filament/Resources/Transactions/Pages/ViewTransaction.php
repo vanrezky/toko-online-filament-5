@@ -6,8 +6,10 @@ use App\Enums\CourierCode;
 use App\Enums\TransactionBillingStatus;
 use App\Enums\TransactionStatus;
 use App\Filament\Resources\Installments\InstallmentResource;
+use App\Filament\Resources\IntegrationLogs\IntegrationLogResource;
 use App\Filament\Resources\Transactions\TransactionResource;
 use App\Models\Transaction;
+use App\Modules\Platform\Integration\Models\IntegrationLog;
 use App\Modules\TransactionReceipt\Services\TransactionReceiptService;
 use Exception;
 use Filament\Actions\Action;
@@ -16,6 +18,7 @@ use Filament\Infolists\Components\ImageEntry;
 use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\RepeatableEntry\TableColumn;
 use Filament\Infolists\Components\TextEntry;
+use Filament\Infolists\Components\ViewEntry;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
 use Filament\Schemas\Components\Flex;
@@ -265,11 +268,51 @@ class ViewTransaction extends ViewRecord
         );
     }
 
+    /** @return list<array{order_id: string, log_url: ?string, log_status: string}> */
+    private function midtransHistory(Transaction $record): array
+    {
+        $orderIds = $record->midtransPaymentAttempts()->latest('id')->pluck('order_id')->all() ?: [$record->uuid];
+        $canViewLogs = IntegrationLogResource::canViewAny();
+        $logsByOrderId = [];
+
+        if ($canViewLogs) {
+            $logs = IntegrationLog::query()
+                ->where('provider', 'midtrans')
+                ->whereMorphedTo('subject', $record)
+                ->where(fn ($query) => $query
+                    ->whereIn('request_body->transaction_details->order_id', $orderIds)
+                    ->orWhereIn('request_body->order_id', $orderIds))
+                ->latest()
+                ->orderByDesc('id')
+                ->get(['id', 'request_body']);
+
+            foreach ($logs as $log) {
+                $body = $log->request_body;
+                foreach ([$body['transaction_details']['order_id'] ?? null, $body['order_id'] ?? null] as $orderId) {
+                    if (is_string($orderId)) {
+                        $logsByOrderId[$orderId] ??= $log;
+                    }
+                }
+            }
+        }
+
+        return array_map(function (string $orderId) use ($canViewLogs, $logsByOrderId): array {
+            $log = $logsByOrderId[$orderId] ?? null;
+            $canOpenLog = $log && IntegrationLogResource::canView($log);
+
+            return [
+                'order_id' => $orderId,
+                'log_url' => $canOpenLog ? IntegrationLogResource::getUrl('view', ['record' => $log]) : null,
+                'log_status' => ! $canViewLogs || ($log && ! $canOpenLog) ? 'log_denied' : 'log_unavailable',
+            ];
+        }, $orderIds);
+    }
+
     public function infolist(Schema $schema): Schema
     {
         return $schema
             ->schema([
-                Grid::make(2)
+                Grid::make(['lg' => 2])
                     ->schema([
                         Section::make(__('admin/transaction-resource.sections.order_information'))
                             ->icon('heroicon-o-shopping-bag')
@@ -281,10 +324,9 @@ class ViewTransaction extends ViewRecord
                                     ->copyMessage(__('admin/transaction-resource.copy.copied'))
                                     ->copyMessageDuration(1500)
                                     ->weight('bold')
-                                    ->size('xl')
-                                    ->columnSpanFull(),
+                                    ->size('xl'),
                                 TextEntry::make('status')
-                                    ->label(__('admin/transaction-resource.entries.status'))
+                                    ->label(__('admin/transaction-resource.entries.order_status'))
                                     ->badge()
                                     ->formatStateUsing(function (TransactionStatus|string|null $state): string {
                                         if ($state instanceof TransactionStatus) {
@@ -314,31 +356,17 @@ class ViewTransaction extends ViewRecord
                                     ->columnSpanFull(),
                             ])->columns(2),
 
-                        Section::make(__('admin/transaction-resource.sections.order_summary'))
+                        Section::make(__('admin/transaction-resource.sections.payment_summary'))
                             ->icon('heroicon-o-currency-dollar')
                             ->schema([
-                                TextEntry::make('subtotal')
-                                    ->label(__('admin/transaction-resource.entries.subtotal'))
-                                    ->money('IDR'),
-                                TextEntry::make('total_discount')
-                                    ->label(__('admin/transaction-resource.entries.total_discount'))
-                                    ->money('IDR')
-                                    ->color('danger'),
-                                TextEntry::make('shipping_cost')
-                                    ->label(__('admin/transaction-resource.entries.shipping_cost'))
-                                    ->money('IDR'),
-                                TextEntry::make('cod_fee')
-                                    ->label(__('admin/transaction-resource.entries.cod_fee'))
-                                    ->money('IDR')
-                                    ->visible(fn (Transaction $record) => $record->cod),
                                 TextEntry::make('total_amount')
                                     ->label(__('admin/transaction-resource.entries.total_amount'))
                                     ->money('IDR')
                                     ->weight('bold')
-                                    ->size('lg')
+                                    ->size('xl')
                                     ->color('primary'),
                                 TextEntry::make('billing_status')
-                                    ->label('Status Tagihan')
+                                    ->label(__('admin/transaction-resource.entries.billing_status'))
                                     ->badge()
                                     ->visible(fn (Transaction $record): bool => $record->isFullCreditPayment() || $record->payment_method === 'midtrans')
                                     ->color(function (TransactionBillingStatus|string|null $state): string {
@@ -369,7 +397,34 @@ class ViewTransaction extends ViewRecord
 
                                         return '-';
                                     }),
+                                Grid::make(2)
+                                    ->columnSpanFull()
+                                    ->schema([
+                                        TextEntry::make('subtotal')
+                                            ->label(__('admin/transaction-resource.entries.subtotal'))
+                                            ->money('IDR'),
+                                        TextEntry::make('total_discount')
+                                            ->label(__('admin/transaction-resource.entries.total_discount'))
+                                            ->money('IDR')
+                                            ->color('danger'),
+                                        TextEntry::make('shipping_cost')
+                                            ->label(__('admin/transaction-resource.entries.shipping_cost'))
+                                            ->money('IDR'),
+                                        TextEntry::make('cod_fee')
+                                            ->label(__('admin/transaction-resource.entries.cod_fee'))
+                                            ->money('IDR')
+                                            ->visible(fn (Transaction $record) => $record->cod),
+                                    ]),
                             ])->columns(2),
+                    ]),
+
+                Section::make(__('admin/transaction-resource.sections.midtrans_history'))
+                    ->visible(fn (Transaction $record): bool => $record->payment_method === 'midtrans')
+                    ->schema([
+                        ViewEntry::make('midtrans_history')
+                            ->hiddenLabel()
+                            ->state(fn (Transaction $record): array => $this->midtransHistory($record))
+                            ->view('filament.transactions.midtrans-history'),
                     ]),
 
                 Grid::make(['lg' => 2])->schema([
@@ -574,14 +629,6 @@ class ViewTransaction extends ViewRecord
                             ->label(__('admin/transaction-resource.fields.payment_method'))
                             ->badge()
                             ->formatStateUsing(fn (?string $state): string => $state ? ucfirst(str_replace('_', ' ', $state)) : '-'),
-                        TextEntry::make('midtrans_order_ids')
-                            ->label(__('messages.midtrans_order_ids'))
-                            ->visible(fn (Transaction $record): bool => $record->payment_method === 'midtrans')
-                            ->state(fn (Transaction $record): array => $record->midtransPaymentAttempts()
-                                ->latest('id')->pluck('order_id')->all() ?: [$record->uuid])
-                            ->listWithLineBreaks()
-                            ->copyable()
-                            ->columnSpanFull(),
                         TextEntry::make('payment_type')
                             ->label(__('admin/transaction-resource.fields.payment_type'))
                             ->placeholder(__('messages.midtrans_channel_pending'))
