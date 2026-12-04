@@ -12,7 +12,7 @@ The transaction detail SHALL prioritize order identity, order status, payment to
 
 ### Requirement: Trace Midtrans attempts
 
-The transaction detail SHALL show copyable Midtrans attempts newest first after the summaries and fall back to the transaction UUID for legacy Midtrans transactions.
+The transaction detail SHALL show copyable Midtrans attempts newest first at the bottom of the page and fall back to the transaction UUID for legacy Midtrans transactions.
 
 #### Scenario: Admin inspects a Midtrans ID
 

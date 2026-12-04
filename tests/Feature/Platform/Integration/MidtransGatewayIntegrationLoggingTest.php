@@ -493,10 +493,19 @@ class MidtransGatewayIntegrationLoggingTest extends TestCase
                 __('admin/transaction-resource.entries.order_status'),
                 __('admin/transaction-resource.sections.payment_summary'),
                 __('admin/transaction-resource.entries.billing_status'),
+                __('admin/transaction-resource.sections.products'),
                 __('admin/transaction-resource.sections.midtrans_history'),
                 $replacement->order_id,
                 $transaction->uuid,
-                __('admin/transaction-resource.sections.products'),
+            ])
+            ->assertSeeInOrder([
+                __('admin/transaction-resource.sections.shipping_information'),
+                __('admin/transaction-resource.entries.shipping_address'),
+                'Jl. Rumah No. 2',
+                __('admin/transaction-resource.entries.recipient_name'),
+                $transaction->address->name,
+                __('admin/transaction-resource.entries.recipient_phone'),
+                $transaction->address->phone,
             ])
             ->assertDontSee('admin-must-not-see-this-token');
 

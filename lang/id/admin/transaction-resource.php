@@ -66,6 +66,7 @@ return [
     ],
 
     'payment_types' => [
+        'echannel' => 'Mandiri Bill Payment',
         'full' => 'Bayar Penuh dari Limit Kredit',
         'installment' => 'Cicilan',
         'balance' => 'Saldo Toko',
@@ -92,6 +93,8 @@ return [
     ],
 
     'midtrans_history' => [
+        'jump' => 'Lihat Riwayat Midtrans',
+        'latest' => 'Terbaru',
         'copy' => 'Salin',
         'copy_id' => 'Salin ID :id',
         'copy_failed' => 'ID gagal disalin',
@@ -101,6 +104,13 @@ return [
     ],
 
     'entries' => [
+        'fulfillment_method' => 'Cara Penerimaan',
+        'recipient_name' => 'Nama Penerima',
+        'recipient_phone' => 'Telepon Penerima',
+        'pickup_at_warehouse' => 'Ambil sendiri di gudang',
+        'shipping_address_missing' => 'Alamat pengiriman belum tersimpan',
+        'yes' => 'Ya',
+        'no' => 'Tidak',
         'order_status' => 'Status Pesanan',
         'billing_status' => 'Status Tagihan',
         'order_id' => 'ID Pesanan',

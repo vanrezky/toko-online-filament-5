@@ -65,3 +65,16 @@
         display: none;
     }
 }
+
+@media (width < 40rem) {
+    .transaction-detail-summary > .fi-section-content-ctn > .fi-section-content > .fi-sc {
+        row-gap: 0.75rem;
+    }
+
+    .transaction-detail-summary .fi-in-entry-has-inline-label {
+        grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+        align-items: start;
+        column-gap: 1rem;
+        overflow-wrap: anywhere;
+    }
+}
