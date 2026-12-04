@@ -66,6 +66,7 @@ return [
     ],
 
     'payment_types' => [
+        'echannel' => 'Mandiri Bill Payment',
         'full' => 'Bayar Penuh dari Limit Kredit',
         'installment' => 'Cicilan',
         'balance' => 'Saldo Toko',
@@ -80,6 +81,8 @@ return [
 
     'sections' => [
         'order_information' => 'Informasi Pesanan',
+        'payment_summary' => 'Ringkasan Pembayaran',
+        'midtrans_history' => 'Riwayat ID Pesanan Midtrans',
         'order_summary' => 'Ringkasan Pesanan',
         'customer_information' => 'Informasi Pelanggan',
         'products' => 'Produk',
@@ -89,7 +92,27 @@ return [
         'additional_information' => 'Informasi Tambahan',
     ],
 
+    'midtrans_history' => [
+        'jump' => 'Lihat Riwayat Midtrans',
+        'latest' => 'Terbaru',
+        'copy' => 'Salin',
+        'copy_id' => 'Salin ID :id',
+        'copy_failed' => 'ID gagal disalin',
+        'view_log' => 'Lihat Log Integrasi',
+        'log_unavailable' => 'Log integrasi tidak tersedia',
+        'log_denied' => 'Anda tidak memiliki akses ke log integrasi',
+    ],
+
     'entries' => [
+        'fulfillment_method' => 'Cara Penerimaan',
+        'recipient_name' => 'Nama Penerima',
+        'recipient_phone' => 'Telepon Penerima',
+        'pickup_at_warehouse' => 'Ambil sendiri di gudang',
+        'shipping_address_missing' => 'Alamat pengiriman belum tersimpan',
+        'yes' => 'Ya',
+        'no' => 'Tidak',
+        'order_status' => 'Status Pesanan',
+        'billing_status' => 'Status Tagihan',
         'order_id' => 'ID Pesanan',
         'status' => 'Status',
         'order_date' => 'Tanggal Pesanan',

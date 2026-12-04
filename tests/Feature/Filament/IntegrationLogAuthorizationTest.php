@@ -45,6 +45,9 @@ class IntegrationLogAuthorizationTest extends TestCase
         $this->actingAs($user)
             ->get('/admin/integration-logs')
             ->assertForbidden();
+
+        $log = $this->makeLog();
+        $this->get("/admin/integration-logs/{$log->id}")->assertForbidden();
     }
 
     private function makeLog(): IntegrationLog
