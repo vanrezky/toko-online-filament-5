@@ -34,7 +34,7 @@ class ExpireTransaction implements ShouldBeUnique, ShouldQueue
     {
         $transaction = Transaction::query()->where('uuid', $this->transactionUuid)->first();
 
-        if (! $transaction) {
+        if (! $transaction?->canCancelWholeOrder()) {
             return;
         }
 
@@ -63,8 +63,9 @@ class ExpireTransaction implements ShouldBeUnique, ShouldQueue
                 return;
             }
 
-            $cancellation->cancel($transaction);
-            SendOrderExpiryNotification::dispatch($transaction->fresh());
+            if ($cancellation->cancel($transaction)) {
+                SendOrderExpiryNotification::dispatch($transaction->fresh())->afterCommit();
+            }
         });
     }
 }

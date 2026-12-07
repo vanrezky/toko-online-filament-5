@@ -1246,9 +1246,72 @@
             "action": "Sign In / Register"
         },
         "order": {
+            "review": {
+                "rate": "Rate",
+                "all_submitted": "All reviews have been submitted",
+                "title": "Rate Products",
+                "description": "Rate every product in this order.",
+                "product_rating": "Product Rating",
+                "upload_photo": "Upload Photo",
+                "experience": "Experience or review",
+                "experience_placeholder": "Tell us about your experience (max. 1,000 words)",
+                "anonymous": "Show as anonymous",
+                "submit": "Submit",
+                "close": "Close"
+            },
+            "order_number": "Order #{id}",
+            "status": {
+                "packed": "Packed",
+                "in_transit": "In Transit",
+                "shipped": "Shipped",
+                "picked_up": "Picked Up",
+                "delivered": "Delivered",
+                "completed": "Completed",
+                "cancelled": "Cancelled",
+                "unpaid": "Awaiting Payment",
+                "ready_for_pickup": "Ready for Pickup",
+                "awaiting_pickup": "Awaiting Pickup",
+                "partial": "Partially Shipped (Multi-Warehouse)",
+                "paid": "Paid"
+            },
             "payment_deadline": "Payment deadline",
             "payment_countdown": "Time remaining: {time}",
-            "payment_deadline_passed": "The payment deadline has passed"
+            "payment_deadline_passed": "The payment deadline has passed",
+            "total": "Order Total",
+            "tracking_number": "Tracking Number",
+            "payment": "Payment",
+            "shipping_details": "Shipping",
+            "shipping_address": "Shipping Address",
+            "pickup_address": "Pickup Address",
+            "shipping_method": "Shipping Method",
+            "pickup_method": "Pickup Method",
+            "items_title": "Order Items",
+            "quantity": "Quantity: {qty}",
+            "line_total": "Total: {amount}",
+            "summary_title": "Order Summary",
+            "subtotal": "Subtotal",
+            "shipping": "Shipping",
+            "product_discount": "Product Discount",
+            "voucher_discount": "Voucher Discount",
+            "total_discount": "Total Discount",
+            "vouchers_title": "Applied Vouchers",
+            "multi_warehouse": "Multi-Warehouse",
+            "actions": {
+                "track_package": "Track Package",
+                "details": "Order Details",
+                "contact_seller": "Contact Seller",
+                "buy_again": "Buy Again",
+                "pay_now": "Pay Now"
+            },
+            "tracking_title": "Package Tracking",
+            "tracking_description": "Follow the progress of each warehouse package.",
+            "copy_tracking": "Copy",
+            "copy_tracking_failed": "Could not copy the tracking number.",
+            "tracking_copied": "Tracking number copied.",
+            "ready_at": "Ready at",
+            "dispatched_at": "Dispatched at",
+            "fulfilled_at": "Fulfilled at",
+            "close_tracking": "Close package tracking"
         }
     }
 }

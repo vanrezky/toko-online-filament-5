@@ -15,7 +15,6 @@ use App\Models\Transaction;
 use App\Models\TransactionProduct;
 use App\Models\TransactionShippingDetail;
 use App\Models\TransactionVoucher;
-use App\Models\Warehouse;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -77,15 +76,10 @@ final class CheckoutRepository
         return Courier::query()->active()->get();
     }
 
-    public function warehouseWithVillage(int $warehouseId): ?Warehouse
-    {
-        return Warehouse::query()->with('village')->find($warehouseId);
-    }
-
     public function checkoutCart(Customer $customer): Cart
     {
         return Cart::query()
-            ->with(['items.product.warehouse', 'items.productVariant.variantAttributes.productAttributeOption'])
+            ->with(['items.product.warehouse.village', 'items.productVariant.variantAttributes.productAttributeOption'])
             ->active()
             ->where('customer_id', $customer->getKey())
             ->firstOrFail();

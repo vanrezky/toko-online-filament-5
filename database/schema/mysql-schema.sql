@@ -1640,7 +1640,7 @@ CREATE TABLE `transactions` (
   `installment_plan_id` bigint unsigned DEFAULT NULL,
   `receipt_code` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `delivery_date` datetime DEFAULT NULL,
-  `status` enum('unpaid','packed','in_transit','shipped','delivered','picked_up','rejected','cancelled','completed') CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'unpaid',
+  `status` enum('packed','shipped','delivered','cancelled','completed') CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'packed',
   `complete_date` datetime DEFAULT NULL,
   `request_cancellation` tinyint(1) NOT NULL DEFAULT '0',
   `notes` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,

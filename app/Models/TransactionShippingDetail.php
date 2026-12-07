@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\CourierCode;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -18,7 +19,25 @@ class TransactionShippingDetail extends Model
         'price',
         'weight',
         'estimation',
+        'receipt_code',
+        'status',
+        'ready_at',
+        'dispatched_at',
+        'fulfilled_at',
     ];
+
+    protected $attributes = ['status' => 'packed'];
+
+    protected $casts = [
+        'ready_at' => 'datetime',
+        'dispatched_at' => 'datetime',
+        'fulfilled_at' => 'datetime',
+    ];
+
+    public function isPickup(): bool
+    {
+        return strtolower($this->courier_code) === CourierCode::PICKUP->value;
+    }
 
     public function transaction(): BelongsTo
     {

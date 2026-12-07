@@ -17,15 +17,15 @@ class TransactionCancellationService
         private AuditLogService $auditLogService,
     ) {}
 
-    public function cancel(Transaction $transaction): void
+    public function cancel(Transaction $transaction): bool
     {
-        DB::transaction(function () use ($transaction) {
+        return DB::transaction(function () use ($transaction): bool {
             $transaction = Transaction::query()
                 ->lockForUpdate()
                 ->findOrFail($transaction->getKey());
 
-            if ($transaction->status !== TransactionStatus::packed) {
-                return;
+            if (! $transaction->canCancelWholeOrder()) {
+                return false;
             }
 
             $oldValues = $transaction->only(['status', 'billing_status']);
@@ -49,6 +49,7 @@ class TransactionCancellationService
             if ($transaction->payment_method === 'saldo') {
                 $this->balanceService->refund($transaction);
             }
+            return true;
         });
     }
 }

@@ -10,10 +10,8 @@ use App\Filament\Resources\Transactions\Pages\EditTransaction;
 use App\Filament\Resources\Transactions\Pages\ListTransactions;
 use App\Filament\Resources\Transactions\Pages\ViewTransaction;
 use App\Models\Transaction;
-use App\Modules\TransactionReceipt\Services\TransactionReceiptBatchService;
-use App\Services\BillingCycleService;
+use App\Modules\TransactionReceipt\Services\TransactionShipmentDocumentService;
 use App\Services\NavigationBadgeCache;
-use App\Settings\GeneralSettings;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\BulkAction;
@@ -79,19 +77,8 @@ class TransactionResource extends Resource
                             ->formatStateUsing(fn (?string $state, ?Transaction $record): string => self::getPaymentTypeLabel($state, $record?->payment_method))
                             ->disabled()
                             ->dehydrated(false),
-                        Select::make('status')
-                            ->label(__('admin/transaction-resource.fields.status'))
-                            ->options(TransactionStatus::class)
-                            ->required(),
-                        TextInput::make('receipt_code')
-                            ->label(__('admin/transaction-resource.fields.receipt_code'))
-                            ->maxLength(255),
                         DateTimePicker::make('timelimit')
                             ->label(__('admin/transaction-resource.fields.timelimit')),
-                        DateTimePicker::make('delivery_date')
-                            ->label(__('admin/transaction-resource.fields.delivery_date')),
-                        DateTimePicker::make('complete_date')
-                            ->label(__('admin/transaction-resource.fields.complete_date')),
                     ])->columns(2),
 
                 Section::make(__('admin/transaction-resource.fields.customer_notes'))
@@ -256,87 +243,6 @@ class TransactionResource extends Resource
                 ActionGroup::make([
                     ViewAction::make(),
 
-                    Action::make('row_mark_in_transit')
-                        ->label(__('admin/transaction-resource.actions.mark_as_shipped'))
-                        ->icon('heroicon-o-truck')
-                        ->color('primary')
-                        ->requiresConfirmation()
-                        ->visible(function (Transaction $record): bool {
-                            $record->loadMissing('shippingDetails');
-                            $isPickup = $record->shippingDetails->isNotEmpty()
-                                && $record->shippingDetails->every(fn ($detail) => strtolower((string) $detail->courier_code) === CourierCode::PICKUP->value);
-
-                            return $record->status === TransactionStatus::packed && ! $isPickup;
-                        })
-                        ->action(function (Transaction $record): void {
-                            $record->update([
-                                'status' => TransactionStatus::in_transit->value,
-                                'delivery_date' => now(),
-                            ]);
-
-                            Notification::make()
-                                ->title(__('admin/transaction-resource.notifications.status_updated'))
-                                ->success()
-                                ->send();
-                        }),
-
-                    Action::make('row_mark_picked_up')
-                        ->label(__('admin/transaction-resource.actions.mark_as_picked_up'))
-                        ->icon('heroicon-o-hand-raised')
-                        ->color('info')
-                        ->requiresConfirmation()
-                        ->visible(function (Transaction $record): bool {
-                            $record->loadMissing('shippingDetails');
-                            $isPickup = $record->shippingDetails->isNotEmpty()
-                                && $record->shippingDetails->every(fn ($detail) => strtolower((string) $detail->courier_code) === CourierCode::PICKUP->value);
-
-                            return $record->status === TransactionStatus::packed && $isPickup;
-                        })
-                        ->action(function (Transaction $record): void {
-                            $record->update([
-                                'status' => TransactionStatus::picked_up->value,
-                                'delivery_date' => now(),
-                            ]);
-
-                            Notification::make()
-                                ->title(__('admin/transaction-resource.notifications.status_updated'))
-                                ->success()
-                                ->send();
-                        }),
-
-                    Action::make('row_mark_delivered')
-                        ->label(__('admin/transaction-resource.actions.mark_as_delivered'))
-                        ->icon('heroicon-o-check-circle')
-                        ->color('success')
-                        ->requiresConfirmation()
-                        ->visible(fn (Transaction $record): bool => in_array($record->status, [TransactionStatus::in_transit, TransactionStatus::shipped], true))
-                        ->action(function (Transaction $record): void {
-                            $record->update(['status' => TransactionStatus::delivered->value]);
-
-                            Notification::make()
-                                ->title(__('admin/transaction-resource.notifications.status_updated'))
-                                ->success()
-                                ->send();
-                        }),
-
-                    Action::make('row_mark_completed')
-                        ->label(__('admin/transaction-resource.actions.mark_as_completed'))
-                        ->icon('heroicon-o-check-badge')
-                        ->color('success')
-                        ->requiresConfirmation()
-                        ->visible(fn (Transaction $record): bool => in_array($record->status, [TransactionStatus::delivered, TransactionStatus::picked_up], true))
-                        ->action(function (Transaction $record): void {
-                            $record->update(array_merge([
-                                'status' => TransactionStatus::completed->value,
-                                'complete_date' => now(),
-                            ], self::resolveBillingCompletionAttributes($record)));
-
-                            Notification::make()
-                                ->title(__('admin/transaction-resource.notifications.status_updated'))
-                                ->success()
-                                ->send();
-                        }),
-
                     Action::make('row_billing_submitted')
                         ->label('Tandai Tagihan Diajukan')
                         ->icon('heroicon-o-paper-airplane')
@@ -400,177 +306,36 @@ class TransactionResource extends Resource
                             );
                         }),
 
-                    BulkAction::make('print_receipts')
-                        ->label(__('admin/transaction-resource.actions.print_receipts'))
-                        ->icon('heroicon-o-printer')
+                    BulkAction::make('print_shipment_labels')
+                        ->label('Cetak label pengiriman')
+                        ->icon('heroicon-o-truck')
                         ->color('gray')
                         ->deselectRecordsAfterCompletion()
                         ->action(function (Collection $records): mixed {
                             try {
-                                $result = app(TransactionReceiptBatchService::class)->createArchive($records);
+                                $archivePath = app(TransactionShipmentDocumentService::class)->createDeliveryArchive($records);
 
-                                if ($result->archivePath === null) {
+                                if ($archivePath === null) {
                                     Notification::make()
-                                        ->title(__('admin/transaction-resource.notifications.receipt_none_eligible'))
-                                        ->body(__('admin/transaction-resource.notifications.receipt_skipped_count', ['count' => $result->skippedCount]))
+                                        ->title('Tidak ada paket delivery yang dapat dicetak')
                                         ->warning()
                                         ->send();
 
                                     return null;
                                 }
 
-                                Notification::make()
-                                    ->title(__('admin/transaction-resource.notifications.receipt_batch_ready'))
-                                    ->body(__('admin/transaction-resource.notifications.receipt_batch_summary', [
-                                        'eligible' => $result->eligibleCount,
-                                        'skipped' => $result->skippedCount,
-                                    ]))
-                                    ->success()
-                                    ->send();
-
                                 return response()
-                                    ->download(
-                                        $result->archivePath,
-                                        'receipts-'.now()->format('Ymd-His').'.zip',
-                                        ['Content-Type' => 'application/zip'],
-                                    )
+                                    ->download($archivePath, 'labels-'.now()->format('Ymd-His').'.zip', ['Content-Type' => 'application/zip'])
                                     ->deleteFileAfterSend(true);
                             } catch (\Throwable $exception) {
                                 Notification::make()
-                                    ->title(__('admin/transaction-resource.notifications.receipt_failed'))
+                                    ->title('Label pengiriman gagal dibuat')
                                     ->body($exception->getMessage())
                                     ->danger()
                                     ->send();
 
                                 return null;
                             }
-                        }),
-
-                    BulkAction::make('mark_in_transit')
-                        ->label(__('admin/transaction-resource.actions.mark_as_shipped'))
-                        ->icon('heroicon-o-truck')
-                        ->color('primary')
-                        ->requiresConfirmation()
-                        ->action(function (Collection $records): void {
-                            $updated = 0;
-                            $skipped = 0;
-
-                            $records->loadMissing('shippingDetails');
-
-                            foreach ($records as $record) {
-                                $isPickup = $record->shippingDetails->isNotEmpty()
-                                    && $record->shippingDetails->every(fn ($detail) => strtolower((string) $detail->courier_code) === CourierCode::PICKUP->value);
-
-                                if ($record->status !== TransactionStatus::packed || $isPickup) {
-                                    $skipped++;
-
-                                    continue;
-                                }
-
-                                $record->update([
-                                    'status' => TransactionStatus::in_transit->value,
-                                    'delivery_date' => now(),
-                                ]);
-                                $updated++;
-                            }
-
-                            Notification::make()
-                                ->title(__('admin/transaction-resource.notifications.status_updated'))
-                                ->body("Updated: {$updated}, skipped: {$skipped}")
-                                ->success()
-                                ->send();
-                        }),
-
-                    BulkAction::make('mark_picked_up')
-                        ->label(__('admin/transaction-resource.actions.mark_as_picked_up'))
-                        ->icon('heroicon-o-hand-raised')
-                        ->color('info')
-                        ->requiresConfirmation()
-                        ->action(function (Collection $records): void {
-                            $updated = 0;
-                            $skipped = 0;
-
-                            $records->loadMissing('shippingDetails');
-
-                            foreach ($records as $record) {
-                                $isPickup = $record->shippingDetails->isNotEmpty()
-                                    && $record->shippingDetails->every(fn ($detail) => strtolower((string) $detail->courier_code) === CourierCode::PICKUP->value);
-
-                                if ($record->status !== TransactionStatus::packed || ! $isPickup) {
-                                    $skipped++;
-
-                                    continue;
-                                }
-
-                                $record->update([
-                                    'status' => TransactionStatus::picked_up->value,
-                                    'delivery_date' => now(),
-                                ]);
-                                $updated++;
-                            }
-
-                            Notification::make()
-                                ->title(__('admin/transaction-resource.notifications.status_updated'))
-                                ->body("Updated: {$updated}, skipped: {$skipped}")
-                                ->success()
-                                ->send();
-                        }),
-
-                    BulkAction::make('mark_delivered')
-                        ->label(__('admin/transaction-resource.actions.mark_as_delivered'))
-                        ->icon('heroicon-o-check-circle')
-                        ->color('success')
-                        ->requiresConfirmation()
-                        ->action(function (Collection $records): void {
-                            $updated = 0;
-                            $skipped = 0;
-
-                            foreach ($records as $record) {
-                                if (! in_array($record->status, [TransactionStatus::in_transit, TransactionStatus::shipped], true)) {
-                                    $skipped++;
-
-                                    continue;
-                                }
-
-                                $record->update(['status' => TransactionStatus::delivered->value]);
-                                $updated++;
-                            }
-
-                            Notification::make()
-                                ->title(__('admin/transaction-resource.notifications.status_updated'))
-                                ->body("Updated: {$updated}, skipped: {$skipped}")
-                                ->success()
-                                ->send();
-                        }),
-
-                    BulkAction::make('mark_completed')
-                        ->label(__('admin/transaction-resource.actions.mark_as_completed'))
-                        ->icon('heroicon-o-check-badge')
-                        ->color('success')
-                        ->requiresConfirmation()
-                        ->action(function (Collection $records): void {
-                            $updated = 0;
-                            $skipped = 0;
-
-                            foreach ($records as $record) {
-                                if (! in_array($record->status, [TransactionStatus::delivered, TransactionStatus::picked_up], true)) {
-                                    $skipped++;
-
-                                    continue;
-                                }
-
-                                $record->update(array_merge([
-                                    'status' => TransactionStatus::completed->value,
-                                    'complete_date' => now(),
-                                ], self::resolveBillingCompletionAttributes($record)));
-                                $updated++;
-                            }
-
-                            Notification::make()
-                                ->title(__('admin/transaction-resource.notifications.status_updated'))
-                                ->body("Updated: {$updated}, skipped: {$skipped}")
-                                ->success()
-                                ->send();
                         }),
 
                     BulkAction::make('billing_submitted')
@@ -685,30 +450,6 @@ class TransactionResource extends Resource
     public static function getNavigationBadgeColor(): ?string
     {
         return 'warning';
-    }
-
-    protected static function resolveBillingCompletionAttributes(Transaction $record): array
-    {
-        if (! $record->isFullCreditPayment()) {
-            return [];
-        }
-
-        $settings = app(GeneralSettings::class);
-        $billingCycleService = app(BillingCycleService::class);
-
-        $billingCutoffDay = max(1, (int) ($settings->billing_cutoff_day ?? 25));
-        $billingDueDay = max(1, (int) ($settings->billing_due_day ?? 5));
-        $billingDueMonthOffset = max(0, (int) ($settings->billing_due_month_offset ?? 1));
-
-        $cycleMonthKey = $billingCycleService->resolveCycleMonthKey(now(), $billingCutoffDay);
-
-        return [
-            'billing_due_date' => $billingCycleService->resolveDueDate(
-                $cycleMonthKey,
-                $billingDueDay,
-                $billingDueMonthOffset,
-            ),
-        ];
     }
 
     public static function getPaymentTypeLabel(?string $paymentType, ?string $paymentMethod = null): string

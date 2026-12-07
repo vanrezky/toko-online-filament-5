@@ -168,7 +168,7 @@ final class CheckoutService
     /**
      * @return list<array{warehouse_id: int|string, warehouse_name: string, weight: float|int, options: list<array<string, int|float|string|null>>}>
      */
-    public function shippingCosts(Customer $customer, int $addressId, ?array $cartItemUuids): array
+    public function shippingCosts(Customer $customer, int $addressId, ?array $cartItemUuids, bool $refresh = false): array
     {
         $cart = $this->checkoutRepository->checkoutCart($customer);
 
@@ -181,12 +181,21 @@ final class CheckoutService
         }
 
         $cartHash = md5($cart->items->sortBy('id')->map(
-            fn (CartItem $item): string => $item->product_id.'-'.($item->product_variant_id ?? '0').'-'.$item->quantity.'-'.$item->price,
-        )->implode('|'));
+            fn (CartItem $item): string => implode('-', [
+                $item->product_id,
+                $item->product_variant_id ?? '0',
+                $item->quantity,
+                $item->price,
+                $item->product->warehouse_id ?? '0',
+                $item->product->warehouse?->village_id ?? '0',
+                $item->product->warehouse?->village?->apicoid_code ?? '0',
+                $item->productVariant?->weight ?: $item->product->weight,
+            ]),
+        )->implode('|').'-'.$address->village_id.'-'.$address->village->apicoid_code);
 
         $shippingCostsVersion = (int) Cache::get('shipping_costs_version', 1);
         $cacheKey = "shipping_costs_v{$shippingCostsVersion}_{$customer->id}_{$address->id}_{$cartHash}";
-        $shippingResults = CacheService::rememberManaged('shipping', $cacheKey, 1800, function () use ($cart, $address): array {
+        $calculateShippingResults = function () use ($cart, $address): array {
             $warehouseGroups = $cart->items->groupBy(
                 fn (CartItem $item): int => (int) ($item->product->warehouse_id ?: 0),
             );
@@ -212,7 +221,7 @@ final class CheckoutService
             $results = [];
 
             foreach ($warehouseGroups as $warehouseId => $items) {
-                $warehouse = $this->checkoutRepository->warehouseWithVillage((int) $warehouseId);
+                $warehouse = $items->first()?->product?->warehouse;
                 if (! $warehouse || ! $warehouse->village) {
                     continue;
                 }
@@ -258,7 +267,11 @@ final class CheckoutService
             }
 
             return $results;
-        });
+        };
+
+        $shippingResults = $refresh
+            ? $calculateShippingResults()
+            : CacheService::rememberManaged('shipping', $cacheKey, 300, $calculateShippingResults);
 
         return is_array($shippingResults) ? $shippingResults : [];
     }
@@ -266,7 +279,7 @@ final class CheckoutService
     /**
      * @param array{
      *     address_id: int|null,
-     *     shipping_methods: array<string, array{price: float, weight: float, courier_code: string, courier_name: string, estimation: ?string}>,
+     *     shipping_methods: array<string, array{expected_price: float, expected_weight: float, courier_code: string}>,
      *     payment_type: 'full'|'installment'|null,
      *     payment_method: 'midtrans'|'saldo'|'limit_kredit',
      *     timezone: ?string,
@@ -325,7 +338,7 @@ final class CheckoutService
             ->sort()
             ->values();
 
-        if ($cartWarehouseIds->all() !== $shippingWarehouseIds->all()) {
+        if ($cartWarehouseIds->contains('0') || $cartWarehouseIds->all() !== $shippingWarehouseIds->all()) {
             throw new CheckoutException('shipping_methods_mismatch');
         }
 
@@ -349,21 +362,36 @@ final class CheckoutService
             throw new CheckoutException('address_required');
         }
 
+        $shippingQuotes = collect($this->shippingCosts($customer, (int) $address->getKey(), $cartItemUuids, true))
+            ->keyBy(fn (array $quote): string => (string) $quote['warehouse_id']);
+
         $totalShippingCost = 0;
         $totalWeight = 0;
         $shippingDetails = [];
 
         foreach ($data['shipping_methods'] as $warehouseId => $method) {
-            $roundedShippingPrice = $this->roundIdr($method['price']);
+            $quote = $shippingQuotes->get((string) $warehouseId);
+            $warehouseWeight = (float) data_get($quote, 'weight', -1);
+            $shippingOption = collect(data_get($quote, 'options', []))->first(
+                fn (array $option): bool => strtolower((string) $option['courier_code']) === $method['courier_code'],
+            );
+
+            if (! $shippingOption
+                || $this->roundIdr((float) $shippingOption['price']) !== $this->roundIdr($method['expected_price'])
+                || abs($warehouseWeight - $method['expected_weight']) > 0.0001) {
+                throw new CheckoutException('shipping_methods_mismatch');
+            }
+
+            $roundedShippingPrice = $this->roundIdr((float) $shippingOption['price']);
             $totalShippingCost += $roundedShippingPrice;
-            $totalWeight += $method['weight'];
+            $totalWeight += $warehouseWeight;
             $shippingDetails[] = [
                 'warehouse_id' => $warehouseId,
-                'courier_code' => $method['courier_code'],
-                'courier_name' => $method['courier_name'],
+                'courier_code' => $shippingOption['courier_code'],
+                'courier_name' => $shippingOption['courier_name'],
                 'price' => $roundedShippingPrice,
-                'weight' => $method['weight'],
-                'estimation' => $method['estimation'] ?? null,
+                'weight' => $warehouseWeight,
+                'estimation' => $shippingOption['estimation'] ?? null,
             ];
         }
 
@@ -416,6 +444,27 @@ final class CheckoutService
                 throw new CheckoutException('stock_unavailable');
             }
             $this->scopeCartItems($lockedCart, $cartItemUuids);
+
+            $lockedWarehouseIds = $lockedCart->items
+                ->map(fn (CartItem $item): int => (int) $item->product->warehouse_id)
+                ->unique()->sort()->values()->all();
+            $shipmentWarehouseIds = collect($shippingDetails)->pluck('warehouse_id')->map(fn ($id): int => (int) $id)->sort()->values()->all();
+
+            if ($lockedWarehouseIds !== $shipmentWarehouseIds) {
+                throw new CheckoutException('shipping_methods_mismatch');
+            }
+
+            $lockedWarehouseWeights = $lockedCart->items
+                ->groupBy(fn (CartItem $item): string => (string) $item->product->warehouse_id)
+                ->map(fn ($items): float => (float) $items->sum(
+                    fn (CartItem $item): float|int => ($item->productVariant?->weight ?: $item->product->weight) * $item->quantity,
+                ));
+
+            foreach ($shippingDetails as $shippingDetail) {
+                if (abs($lockedWarehouseWeights->get((string) $shippingDetail['warehouse_id'], -1) - $shippingDetail['weight']) > 0.0001) {
+                    throw new CheckoutException('shipping_methods_mismatch');
+                }
+            }
 
             // Recalculate while product_flashsales rows are locked. This is the final authority.
             $resolvedCartItems = $this->flashsalePricingService->resolveCart($lockedCart, true);
@@ -519,7 +568,7 @@ final class CheckoutService
                     'variant_name' => $variant?->variant_name,
                     'variant_sku' => $variant?->sku,
                     'weight_snapshot' => $variant?->weight ?: $product->weight,
-                    'warehouse_id' => $item->product->warehouse_id ?: 1,
+                    'warehouse_id' => $item->product->warehouse_id,
                     'quantity' => $item->quantity,
                     'price' => $roundedLine['price'],
                     'discount' => $roundedLine['discount'],

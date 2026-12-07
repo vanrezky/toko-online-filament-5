@@ -22,6 +22,7 @@ use App\Services\Gateways\DTOs\PaymentResponse;
 use App\Services\Gateways\DTOs\WebhookResult;
 use App\Services\PaymentGatewayService;
 use App\Services\TransactionCancellationService;
+use App\Settings\CourierSettings;
 use App\Settings\GeneralSettings;
 use App\Settings\PaymentGatewaySettings;
 use Carbon\Carbon;
@@ -143,6 +144,9 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
         $warehouse = $this->createWarehouse((int) $geo['sub_district_id']);
         $address = $this->createAddress($customer->id, $geo);
         $product = $this->createProduct((int) $warehouse->id, 100_000.51);
+        $courierSettings = app(CourierSettings::class);
+        $courierSettings->kurir_toko_price = 20_000.51;
+        $courierSettings->save();
         $cart = Cart::create(['customer_id' => $customer->id, 'status' => CartStatus::Active->value]);
         CartItem::create([
             'cart_id' => $cart->id,
@@ -338,7 +342,7 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
                     (string) $warehouse->id => [
                         'courier_code' => 'KURIR_TOKO',
                         'courier_name' => 'Kurir Toko',
-                        'price' => 10_000,
+                        'price' => 20_000,
                         'weight' => 1_000,
                         'estimation' => '1-2 hari',
                     ],
@@ -1434,6 +1438,10 @@ class CheckoutFullPaymentCreditLimitTest extends TestCase
 
     private function shippingMethods(Warehouse $warehouse, int $weight): array
     {
+        $courierSettings = app(CourierSettings::class);
+        $courierSettings->kurir_toko_price = 20_000;
+        $courierSettings->save();
+
         return [
             (string) $warehouse->id => [
                 'courier_code' => 'KURIR_TOKO',

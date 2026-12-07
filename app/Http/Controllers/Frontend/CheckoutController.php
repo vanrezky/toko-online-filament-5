@@ -72,6 +72,10 @@ final class CheckoutController extends Controller
         $validated = $request->validate([
             'address_id' => 'nullable|exists:customer_addresses,id',
             'shipping_methods' => 'required|array',
+            'shipping_methods.*' => 'required|array',
+            'shipping_methods.*.courier_code' => 'required|string|max:64',
+            'shipping_methods.*.price' => 'required|numeric|min:0',
+            'shipping_methods.*.weight' => 'required|numeric|min:0',
             'payment_method' => 'required|in:midtrans,saldo,limit_kredit',
             'payment_type' => [
                 'present',
@@ -151,7 +155,7 @@ final class CheckoutController extends Controller
 
     /**
      * @param  array<string, mixed>  $shippingMethods
-     * @return array<string, array{price: float, weight: float, courier_code: string, courier_name: string, estimation: ?string}>
+     * @return array<string, array{courier_code: string, expected_price: float, expected_weight: float}>
      */
     private function normalizeShippingMethods(array $shippingMethods): array
     {
@@ -163,11 +167,9 @@ final class CheckoutController extends Controller
             }
 
             $normalized[(string) $warehouseId] = [
-                'price' => (float) ($method['price'] ?? 0),
-                'weight' => (float) ($method['weight'] ?? 0),
-                'courier_code' => (string) ($method['courier_code'] ?? ''),
-                'courier_name' => (string) ($method['courier_name'] ?? ''),
-                'estimation' => isset($method['estimation']) ? (string) $method['estimation'] : null,
+                'courier_code' => strtolower(trim((string) $method['courier_code'])),
+                ... (array_key_exists('price', $method) ? ['expected_price' => (float) $method['price']] : []),
+                ... (array_key_exists('weight', $method) ? ['expected_weight' => (float) $method['weight']] : []),
             ];
         }
 

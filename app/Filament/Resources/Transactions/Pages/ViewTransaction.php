@@ -7,20 +7,27 @@ use App\Enums\TransactionBillingStatus;
 use App\Enums\TransactionStatus;
 use App\Filament\Resources\Installments\InstallmentResource;
 use App\Filament\Resources\Transactions\TransactionResource;
+use App\Livewire\Transactions\MidtransPaymentHistory;
 use App\Models\Transaction;
-use App\Modules\TransactionReceipt\Services\TransactionReceiptService;
+use App\Modules\TransactionReceipt\Services\TransactionInvoiceService;
+use App\Modules\TransactionReceipt\Services\TransactionShipmentDocumentService;
+use App\Services\WarehouseShipmentService;
 use Exception;
 use Filament\Actions\Action;
+use Filament\Actions\ActionGroup;
 use Filament\Actions\EditAction;
-use Filament\Infolists\Components\ImageEntry;
+use Filament\Forms\Components\TextInput;
 use Filament\Infolists\Components\RepeatableEntry;
-use Filament\Infolists\Components\RepeatableEntry\TableColumn;
+use Filament\Infolists\Components\ViewEntry;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
-use Filament\Schemas\Components\Flex;
+use Filament\Schemas\Components\Actions;
 use Filament\Schemas\Components\Grid;
+use Filament\Schemas\Components\Livewire as LivewireComponent;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Tabs;
+use Filament\Schemas\Components\Tabs\Tab;
 use Filament\Schemas\Schema;
 use Illuminate\Support\Facades\DB;
 use Throwable;
@@ -34,145 +41,137 @@ class ViewTransaction extends ViewRecord
         return __('admin/transaction-resource.pages.view.title');
     }
 
+    public function getHeading(): string
+    {
+        $record = $this->getRecord();
+
+        return 'Detail Transaksi #'.($record->code ?: $record->uuid);
+    }
+
+    public function getBreadcrumbs(): array
+    {
+        return [
+            TransactionResource::getUrl('index') => 'Transaksi',
+            'Lihat',
+        ];
+    }
+
     protected function getHeaderActions(): array
     {
         return [
             EditAction::make(),
-            ...$this->getStatusActions(),
+            ActionGroup::make($this->getShipmentActions())
+                ->label('Ubah status')
+                ->icon('heroicon-o-adjustments-horizontal')
+                ->color('primary'),
             ...$this->getBillingActions(),
-            ...$this->getReceiptActions(),
+            ...$this->getInvoiceActions(),
+            Action::make('backToTransactions')
+                ->label('Kembali')
+                ->icon('heroicon-o-arrow-left')
+                ->color('gray')
+                ->url(TransactionResource::getUrl('index')),
         ];
     }
 
-    protected function getReceiptActions(): array
+    protected function getInvoiceActions(): array
     {
         $record = $this->getRecord();
-        $receiptService = app(TransactionReceiptService::class);
+        $invoiceService = app(TransactionInvoiceService::class);
 
-        if (! $receiptService->isEligible($record)) {
+        return [
+            Action::make('printInvoice')
+                ->label('Cetak invoice')
+                ->icon('heroicon-o-document-text')
+                ->color('gray')
+                ->action(fn () => $invoiceService->download($record)),
+        ];
+    }
+
+    protected function getShipmentActions(): array
+    {
+        $record = $this->getRecord();
+        $record->loadMissing('shippingDetails.warehouse');
+        $service = app(WarehouseShipmentService::class);
+        $actions = [];
+
+        if ($record->status === TransactionStatus::cancelled) {
             return [];
         }
 
-        return [
-            Action::make('printReceipt')
-                ->label(__('admin/transaction-resource.actions.print_receipt'))
-                ->icon('heroicon-o-printer')
-                ->color('gray')
-                ->action(function () use ($receiptService, $record): mixed {
-                    try {
-                        return $receiptService->download($record);
-                    } catch (Throwable $exception) {
-                        Notification::make()
-                            ->title(__('admin/transaction-resource.notifications.receipt_failed'))
-                            ->body($exception->getMessage())
-                            ->danger()
-                            ->send();
+        foreach ($record->shippingDetails as $detail) {
+            $label = (string) ($detail->warehouse?->name ?: 'Gudang #'.$detail->warehouse_id);
+            $id = (int) $detail->getKey();
 
-                        return null;
-                    }
-                }),
-        ];
-    }
-
-    protected function getStatusActions(): array
-    {
-        $record = $this->getRecord();
-        $actions = [];
-        $isPickupOrder = $this->isPickupOrder($record);
-
-        switch ($record->status) {
-            case TransactionStatus::packed:
-                if ($isPickupOrder) {
-                    $actions[] = Action::make('markPickedUp')
-                        ->label(__('admin/transaction-resource.actions.mark_as_picked_up'))
-                        ->icon('heroicon-o-hand-raised')
-                        ->color('info')
-                        ->requiresConfirmation()
-                        ->action(fn () => $this->updateStatus('picked_up'));
-                } else {
-                    $actions[] = Action::make('markInTransit')
-                        ->label(__('admin/transaction-resource.actions.mark_as_shipped'))
-                        ->icon('heroicon-o-truck')
-                        ->color('primary')
-                        ->requiresConfirmation()
-                        ->action(fn () => $this->updateStatus('in_transit'));
-                }
-                break;
-
-            case TransactionStatus::in_transit:
-            case TransactionStatus::shipped:
-                $actions[] = Action::make('markDelivered')
-                    ->label(__('admin/transaction-resource.actions.mark_as_delivered'))
+            $isPickup = strtolower((string) $detail->courier_code) === CourierCode::PICKUP->value;
+            if ($isPickup && $detail->status === 'packed') {
+                $actions[] = Action::make('readyForPickup'.$id)
+                    ->authorize(fn (): bool => TransactionResource::canEdit($record))
+                    ->label('Siap diambil · '.$label)
+                    ->icon('heroicon-o-bell-alert')
+                    ->color('warning')
+                    ->requiresConfirmation()
+                    ->action(fn () => $this->transitionShipment($service, $record, $id, 'ready_for_pickup'));
+            }
+            if ($isPickup && $detail->status === 'ready_for_pickup') {
+                $actions[] = Action::make('pickedUp'.$id)
+                    ->authorize(fn (): bool => TransactionResource::canEdit($record))
+                    ->label('Konfirmasi diambil · '.$label)
+                    ->icon('heroicon-o-hand-raised')
+                    ->color('success')
+                    ->requiresConfirmation()
+                    ->action(fn () => $this->transitionShipment($service, $record, $id, 'picked_up'));
+            }
+            if (! $isPickup && $detail->status === 'packed' && $record->billing_status === TransactionBillingStatus::paid) {
+                $actions[] = Action::make('dispatch'.$id)
+                    ->authorize(fn (): bool => TransactionResource::canEdit($record))
+                    ->label('Berangkatkan · '.$label)
+                    ->icon('heroicon-o-truck')
+                    ->color('primary')
+                    ->requiresConfirmation()
+                    ->action(fn () => $this->transitionShipment($service, $record, $id, 'in_transit'));
+            }
+            if (! $isPickup && $detail->status === 'in_transit') {
+                $actions[] = Action::make('delivered'.$id)
+                    ->authorize(fn (): bool => TransactionResource::canEdit($record))
+                    ->label('Tandai terkirim · '.$label)
                     ->icon('heroicon-o-check-circle')
                     ->color('success')
                     ->requiresConfirmation()
-                    ->action(fn () => $this->updateStatus('delivered'));
-                break;
+                    ->action(fn () => $this->transitionShipment($service, $record, $id, 'delivered'));
+            }
 
-            case TransactionStatus::picked_up:
-                $actions[] = Action::make('markCompletedFromPickup')
-                    ->label(__('admin/transaction-resource.actions.mark_as_completed'))
-                    ->icon('heroicon-o-check-badge')
-                    ->color('success')
-                    ->requiresConfirmation()
-                    ->action(fn () => $this->updateStatus('completed'));
-                break;
+        }
 
-            case TransactionStatus::delivered:
-                $actions[] = Action::make('markCompleted')
-                    ->label(__('admin/transaction-resource.actions.mark_as_completed'))
-                    ->icon('heroicon-o-check-badge')
-                    ->color('success')
-                    ->requiresConfirmation()
-                    ->action(fn () => $this->updateStatus('completed'));
-                break;
+        if ($record->status === TransactionStatus::delivered) {
+            $actions[] = Action::make('completeOrder')
+                ->authorize(fn (): bool => TransactionResource::canEdit($record))
+                ->label('Tandai pesanan selesai')
+                ->icon('heroicon-o-check-badge')
+                ->color('success')
+                ->requiresConfirmation()
+                ->action(function () use ($service, $record): void {
+                    try {
+                        $service->complete($record);
+                        Notification::make()->title('Pesanan berhasil diselesaikan')->success()->send();
+                        $this->refreshCurrentRecordView();
+                    } catch (Throwable $exception) {
+                        Notification::make()->title('Pesanan belum dapat diselesaikan')->body($exception->getMessage())->danger()->send();
+                    }
+                });
         }
 
         return $actions;
     }
 
-    protected function updateStatus(string $status): void
+    protected function transitionShipment(WarehouseShipmentService $service, Transaction $record, int $detailId, string $target): void
     {
-        $record = $this->getRecord();
-
-        if ($status === 'in_transit' && blank($record->receipt_code)) {
-            Notification::make()
-                ->title(__('admin/transaction-resource.notifications.receipt_required'))
-                ->body(__('admin/transaction-resource.notifications.receipt_required_body'))
-                ->warning()
-                ->send();
-
-            return;
-        }
-
-        $updateData = ['status' => $status];
-
-        if (in_array($status, ['in_transit', 'picked_up'], true)) {
-            $updateData['delivery_date'] = now();
-        } elseif ($status === 'completed') {
-            $updateData['complete_date'] = now();
-        }
-
-        DB::beginTransaction();
         try {
-            $record->update($updateData);
-            DB::commit();
-
-            Notification::make()
-                ->title(__('admin/transaction-resource.notifications.status_updated'))
-                ->body(__('admin/transaction-resource.notifications.status_changed_to').' '.__("admin/transaction-resource.status.{$status}"))
-                ->success()
-                ->send();
-
+            $service->transition($record, $detailId, $target);
+            Notification::make()->title('Status paket berhasil diperbarui')->success()->send();
             $this->refreshCurrentRecordView();
-        } catch (Exception $e) {
-            DB::rollBack();
-
-            Notification::make()
-                ->title(__('admin/transaction-resource.notifications.update_failed'))
-                ->body($e->getMessage())
-                ->danger()
-                ->send();
+        } catch (Throwable $exception) {
+            Notification::make()->title('Status paket gagal diperbarui')->body($exception->getMessage())->danger()->send();
         }
     }
 
@@ -188,6 +187,7 @@ class ViewTransaction extends ViewRecord
 
         if ($record->billing_status === 'pending' || $record->billing_status === 'failed') {
             $actions[] = Action::make('markBillingSubmitted')
+                ->authorize(fn (): bool => TransactionResource::canEdit($record))
                 ->label('Tandai Tagihan Diajukan')
                 ->icon('heroicon-o-paper-airplane')
                 ->color('warning')
@@ -197,6 +197,7 @@ class ViewTransaction extends ViewRecord
 
         if ($record->billing_status === 'submitted') {
             $actions[] = Action::make('markBillingPaid')
+                ->authorize(fn (): bool => TransactionResource::canEdit($record))
                 ->label('Tandai Tagihan Lunas')
                 ->icon('heroicon-o-check-badge')
                 ->color('success')
@@ -204,6 +205,7 @@ class ViewTransaction extends ViewRecord
                 ->action(fn () => $this->updateBillingStatus('paid'));
 
             $actions[] = Action::make('markBillingFailed')
+                ->authorize(fn (): bool => TransactionResource::canEdit($record))
                 ->label('Tandai Tagihan Gagal')
                 ->icon('heroicon-o-exclamation-triangle')
                 ->color('danger')
@@ -252,19 +254,6 @@ class ViewTransaction extends ViewRecord
         );
     }
 
-    protected function isPickupOrder(Transaction $record): bool
-    {
-        $record->loadMissing('shippingDetails');
-
-        if ($record->shippingDetails->isEmpty()) {
-            return false;
-        }
-
-        return $record->shippingDetails->every(
-            fn ($detail) => strtolower((string) $detail->courier_code) === CourierCode::PICKUP->value
-        );
-    }
-
     public function infolist(Schema $schema): Schema
     {
         return $schema
@@ -286,6 +275,7 @@ class ViewTransaction extends ViewRecord
                                 TextEntry::make('status')
                                     ->label(__('admin/transaction-resource.entries.status'))
                                     ->badge()
+                                    ->suffix(fn (Transaction $record): string => $record->shippingDetails->count() > 1 ? ' · Multi-Gudang' : '')
                                     ->formatStateUsing(function (TransactionStatus|string|null $state): string {
                                         if ($state instanceof TransactionStatus) {
                                             return (string) $state->getLabel();
@@ -314,9 +304,21 @@ class ViewTransaction extends ViewRecord
                                     ->columnSpanFull(),
                             ])->columns(2),
 
-                        Section::make(__('admin/transaction-resource.sections.order_summary'))
-                            ->icon('heroicon-o-currency-dollar')
+                        Section::make(__('admin/transaction-resource.sections.customer_information').' / '.__('admin/transaction-resource.sections.order_summary'))
+                            ->icon('heroicon-o-user')
                             ->schema([
+                                TextEntry::make('customer.full_name')
+                                    ->label(__('admin/transaction-resource.entries.name').':')
+                                    ->icon('heroicon-o-user')
+                                    ->iconColor('primary'),
+                                TextEntry::make('customer.email')
+                                    ->label(__('admin/transaction-resource.entries.email').':')
+                                    ->icon('heroicon-o-envelope')
+                                    ->iconColor('primary'),
+                                TextEntry::make('customer.phone')
+                                    ->label(__('admin/transaction-resource.entries.phone').':')
+                                    ->icon('heroicon-o-phone')
+                                    ->iconColor('primary'),
                                 TextEntry::make('subtotal')
                                     ->label(__('admin/transaction-resource.entries.subtotal'))
                                     ->money('IDR'),
@@ -372,123 +374,33 @@ class ViewTransaction extends ViewRecord
                             ])->columns(2),
                     ]),
 
-                Grid::make(['lg' => 2])->schema([
-                    Section::make(__('admin/transaction-resource.sections.products'))
-                        ->icon('heroicon-o-shopping-cart')
-                        ->schema([
-                            RepeatableEntry::make('products')
-                                ->hiddenLabel()
-                                ->extraAttributes(['class' => 'transaction-product-list'])
-                                ->table([
-                                    TableColumn::make(__('admin/transaction-resource.entries.product')),
-                                    TableColumn::make('Variant'),
-                                    TableColumn::make('Qty'),
-                                    TableColumn::make(__('admin/transaction-resource.entries.price')),
-                                ])
-                                ->schema([
-                                    Flex::make([
-                                        ImageEntry::make('product_snapshot.featured_image_url')
-                                            ->hiddenLabel()
-                                            ->defaultImageUrl(asset('images/placeholders/product-snapshot.svg'))
-                                            ->width(40)
-                                            ->height(40)
-                                            ->extraImgAttributes([
-                                                'alt' => '',
-                                                'loading' => 'lazy',
-                                                'class' => 'rounded object-cover',
-                                            ])
-                                            ->grow(false),
-                                        TextEntry::make('display_product_name')
-                                            ->label(__('admin/transaction-resource.entries.product'))
-                                            ->hiddenLabel()
-                                            ->wrap(),
-                                    ])->dense()->verticalAlignment('center'),
-                                    TextEntry::make('display_variant_name')
-                                        ->label('Variant')
-                                        ->placeholder('-'),
-                                    TextEntry::make('quantity')
-                                        ->label('Qty'),
-                                    TextEntry::make('price')
-                                        ->label(__('admin/transaction-resource.entries.price'))
-                                        ->money('IDR'),
-                                ]),
-                        ]),
-
-                    Section::make(__('admin/transaction-resource.sections.customer_information'))
-                        ->icon('heroicon-o-user')
-                        ->schema([
-                            TextEntry::make('customer.full_name')
-                                ->label(__('admin/transaction-resource.entries.name').':')
-                                ->icon('heroicon-o-user')
-                                ->iconColor('primary'),
-                            TextEntry::make('customer.email')
-                                ->label(__('admin/transaction-resource.entries.email').':')
-                                ->icon('heroicon-o-envelope')
-                                ->iconColor('primary'),
-                            TextEntry::make('customer.phone')
-                                ->label(__('admin/transaction-resource.entries.phone').':')
-                                ->icon('heroicon-o-phone')
-                                ->iconColor('primary'),
-                            TextEntry::make('address.full_address')
-                                ->label(__('admin/transaction-resource.entries.shipping_address').':')
-                                ->icon('heroicon-o-map-pin')
-                                ->iconColor('primary')
-                                ->visible(function (Transaction $record): bool {
-                                    $details = $record->shippingDetails;
-
-                                    if ($details->isEmpty()) {
-                                        return false;
-                                    }
-
-                                    return ! $details->every(
-                                        fn ($detail) => strtolower((string) $detail->courier_code) === CourierCode::PICKUP->value
-                                    );
-                                })
-                                ->getStateUsing(function (Transaction $record): string {
-                                    $details = $record->shippingDetails;
-
-                                    if ($details->isNotEmpty() && $details->every(fn ($detail) => strtolower((string) $detail->courier_code) === CourierCode::PICKUP->value)) {
-                                        return __('admin/transaction-resource.columns.pickup_no_address');
-                                    }
-
-                                    if (! $record->address) {
-                                        return __('admin/transaction-resource.entries.not_set');
-                                    }
-
-                                    return implode(', ', array_filter([
-                                        $record->address->address,
-                                        $record->address->village?->name,
-                                        $record->address->subDistrict?->name,
-                                        $record->address->district?->name,
-                                        $record->address->province?->name,
-                                        $record->address->postal_code,
-                                    ]));
-                                }),
-                        ])->inlineLabel(),
-                ]),
-
                 Section::make(__('admin/transaction-resource.sections.shipping_information'))
                     ->icon('heroicon-o-truck')
                     ->schema([
-                        TextEntry::make('receipt_code')
-                            ->label(__('admin/transaction-resource.entries.receipt_code'))
-                            ->copyable()
-                            ->placeholder(__('admin/transaction-resource.entries.not_set')),
-                        TextEntry::make('weight')
-                            ->label(__('admin/transaction-resource.entries.weight'))
-                            ->suffix(' gram'),
                         RepeatableEntry::make('warehouse_shipments')
                             ->hiddenLabel()
                             ->state(function (Transaction $record): array {
                                 $productsByWarehouse = $record->products->groupBy('warehouse_id');
 
-                                return $record->shippingDetails
-                                    ->groupBy('warehouse_id')
-                                    ->map(fn ($shipments, $warehouseId): array => [
-                                        'warehouse' => $shipments->first()->warehouse?->name,
-                                        'shipments' => $shipments->values()->all(),
-                                        'products' => $productsByWarehouse->get($warehouseId)?->values()->all() ?? [],
-                                    ])
+                                $shipmentsByWarehouse = $record->shippingDetails->groupBy('warehouse_id');
+
+                                return $shipmentsByWarehouse->keys()->merge($productsByWarehouse->keys())
+                                    ->unique()
+                                    ->map(function ($warehouseId) use ($shipmentsByWarehouse, $productsByWarehouse): array {
+                                        $shipments = $shipmentsByWarehouse->get($warehouseId);
+                                        $detail = $shipments?->first();
+
+                                        return [
+                                            'warehouse' => $detail?->warehouse?->name ?? __('Gudang #').$warehouseId,
+                                            'detail_id' => $detail?->getKey(),
+                                            'shipment_status' => $detail?->status,
+                                    'shipment_dispatched_at' => $detail?->dispatched_at,
+                                            'shipment_courier_code' => $detail?->courier_code,
+                                            'shipment_receipt_code' => $detail?->receipt_code,
+                                            'shipments' => $shipments?->values()->all() ?? [],
+                                            'products' => $productsByWarehouse->get($warehouseId)?->values()->all() ?? [],
+                                        ];
+                                    })
                                     ->values()
                                     ->all();
                             })
@@ -498,6 +410,106 @@ class ViewTransaction extends ViewRecord
                                     ->label(__('admin/transaction-resource.entries.warehouse'))
                                     ->weight('bold')
                                     ->placeholder(__('admin/transaction-resource.entries.not_set')),
+                                Actions::make(function (Actions $component, Transaction $record): array {
+                                    $shipment = $component->getContainer()->getConstantState();
+                                    $detailId = (int) data_get($shipment, 'detail_id');
+
+                                    if ($detailId === 0 || $record->status === TransactionStatus::cancelled) {
+                                        return [];
+                                    }
+
+                                    $status = (string) (data_get($shipment, 'shipment_status') ?? 'packed');
+                                    $isPickup = strtolower((string) data_get($shipment, 'shipment_courier_code')) === CourierCode::PICKUP->value;
+                                    $service = app(WarehouseShipmentService::class);
+                                    $documentService = app(TransactionShipmentDocumentService::class);
+                                    $actions = [];
+
+                            if (! $isPickup && blank(data_get($shipment, 'shipment_dispatched_at'))) {
+                                        $actions[] = Action::make('saveTracking')
+                                            ->authorize(fn (): bool => TransactionResource::canEdit($record))
+                                            ->label('Simpan resi')
+                                            ->icon('heroicon-o-pencil-square')
+                                            ->color('gray')
+                                            ->form([
+                                                TextInput::make('receipt_code')
+                                                    ->label('Nomor resi')
+                                                    ->maxLength(255)
+                                                    ->nullable(),
+                                            ])
+                                            ->fillForm(['receipt_code' => data_get($shipment, 'shipment_receipt_code')])
+                                            ->action(function (array $data) use ($service, $record, $detailId): void {
+                                                $service->saveTracking($record, $detailId, $data['receipt_code'] ?? null);
+                                                Notification::make()->title('Resi berhasil disimpan')->success()->send();
+                                                $this->refreshCurrentRecordView();
+                                            });
+                                    }
+
+                                    if ($isPickup && $status === 'packed') {
+                                        $actions[] = Action::make('readyForPickup')
+                                            ->authorize(fn (): bool => TransactionResource::canEdit($record))
+                                            ->label('Konfirmasi siap diambil')
+                                            ->color('warning')
+                                            ->requiresConfirmation()
+                                            ->action(fn () => $this->transitionShipment($service, $record, $detailId, 'ready_for_pickup'));
+                                    }
+
+                                    if ($isPickup && $status === 'ready_for_pickup') {
+                                        $actions[] = Action::make('pickedUp')
+                                            ->authorize(fn (): bool => TransactionResource::canEdit($record))
+                                            ->label('Konfirmasi sudah diambil')
+                                            ->color('success')
+                                            ->requiresConfirmation()
+                                            ->action(fn () => $this->transitionShipment($service, $record, $detailId, 'picked_up'));
+                                    }
+
+                                    if (! $isPickup && $status === 'packed' && $record->billing_status === TransactionBillingStatus::paid) {
+                                        $actions[] = Action::make('dispatchShipment')
+                                            ->authorize(fn (): bool => TransactionResource::canEdit($record))
+                                            ->label('Berangkatkan paket')
+                                            ->color('primary')
+                                            ->requiresConfirmation()
+                                            ->action(fn () => $this->transitionShipment($service, $record, $detailId, 'in_transit'));
+                                    }
+
+                                    if (! $isPickup && $status === 'in_transit') {
+                                        $actions[] = Action::make('markDelivered')
+                                            ->authorize(fn (): bool => TransactionResource::canEdit($record))
+                                            ->label('Tandai terkirim')
+                                            ->color('success')
+                                            ->requiresConfirmation()
+                                            ->action(fn () => $this->transitionShipment($service, $record, $detailId, 'delivered'));
+                                    }
+
+                                    if ($isPickup && in_array($status, ['ready_for_pickup', 'picked_up'], true)) {
+                                        $actions[] = Action::make('printPickupSlip')
+                                            ->authorize(fn (): bool => TransactionResource::canView($record))
+                                            ->label('Cetak bukti pickup')
+                                            ->icon('heroicon-o-printer')
+                                            ->color('gray')
+                                            ->action(function () use ($documentService, $record, $detailId): mixed {
+                                                $detail = $record->shippingDetails()->findOrFail($detailId);
+
+                                                return $documentService->downloadPickupSlip($record, $detail);
+                                            });
+                                    }
+
+                                    if (! $isPickup) {
+                                        $actions[] = Action::make('printShipmentLabel')
+                                            ->authorize(fn (): bool => TransactionResource::canView($record))
+                                            ->label('Cetak label pengiriman')
+                                            ->icon('heroicon-o-printer')
+                                            ->color('gray')
+                                            ->action(function () use ($documentService, $record, $detailId): mixed {
+                                                $detail = $record->shippingDetails()->findOrFail($detailId);
+
+                                                return $documentService->downloadLabel($record, $detail);
+                                            });
+                                    }
+
+                                    return $actions;
+                                })
+                                    ->alignment('end')
+                                    ->columnSpanFull(),
                                 RepeatableEntry::make('shipments')
                                     ->hiddenLabel()
                                     ->schema([
@@ -506,6 +518,25 @@ class ViewTransaction extends ViewRecord
                                         TextEntry::make('courier_code')
                                             ->label(__('admin/transaction-resource.entries.code'))
                                             ->badge(),
+                                        TextEntry::make('receipt_code')
+                                            ->label('Nomor resi')
+                                            ->copyable()
+                                            ->placeholder(__('admin/transaction-resource.entries.not_set')),
+                                        TextEntry::make('status')
+                                            ->label('Status paket')
+                                            ->badge(),
+                                        TextEntry::make('ready_at')
+                                            ->label('Siap sejak')
+                                            ->dateTime('d M Y, H:i')
+                                            ->placeholder(__('admin/transaction-resource.entries.not_set')),
+                                        TextEntry::make('dispatched_at')
+                                            ->label('Dikirim sejak')
+                                            ->dateTime('d M Y, H:i')
+                                            ->placeholder(__('admin/transaction-resource.entries.not_set')),
+                                        TextEntry::make('fulfilled_at')
+                                            ->label('Selesai sejak')
+                                            ->dateTime('d M Y, H:i')
+                                            ->placeholder(__('admin/transaction-resource.entries.not_set')),
                                         TextEntry::make('price')
                                             ->label(__('admin/transaction-resource.entries.shipping_cost'))
                                             ->money('IDR'),
@@ -518,27 +549,92 @@ class ViewTransaction extends ViewRecord
                                     ])
                                     ->columns(['sm' => 2, 'lg' => 5])
                                     ->contained(false),
-                                RepeatableEntry::make('products')
-                                    ->label(__('admin/transaction-resource.sections.products'))
-                                    ->placeholder(__('admin/transaction-resource.entries.not_set'))
-                                    ->table([
-                                        TableColumn::make(__('admin/transaction-resource.entries.product')),
-                                        TableColumn::make('Variant'),
-                                        TableColumn::make('Qty'),
-                                    ])
-                                    ->schema([
-                                        TextEntry::make('display_product_name')
-                                            ->label(__('admin/transaction-resource.entries.product'))
-                                            ->wrap(),
-                                        TextEntry::make('display_variant_name')
-                                            ->label('Variant')
-                                            ->placeholder('-'),
-                                        TextEntry::make('quantity')
-                                            ->label('Qty'),
-                                    ]),
                             ])
                             ->columnSpanFull(),
+                                ViewEntry::make('products')
+                                    ->hiddenLabel()
+                                    ->view('filament.resources.transactions.entries.products-table')
+                                    ->columnSpanFull(),
                     ])->columns(2),
+
+                Section::make('Alamat Pengiriman Tujuan')
+                    ->columnSpanFull()
+                    ->icon('heroicon-o-map-pin')
+                    ->schema([
+                        TextEntry::make('address.name')->label('Nama penerima')->placeholder('-'),
+                        TextEntry::make('address.phone')->label('Telepon')->placeholder('-'),
+                        TextEntry::make('address.full_address')->label('Alamat lengkap')->placeholder('-')->columnSpanFull(),
+                        TextEntry::make('address.postal_code')->label('Kode pos')->placeholder('-'),
+                    ])
+                    ->columns(2),
+
+                Tabs::make('transactionDetails')
+                    ->tabs([
+                        Tab::make(__('admin/transaction-resource.sections.additional_information'))
+                            ->icon('heroicon-o-information-circle')
+                            ->schema([
+                                Section::make(__('admin/transaction-resource.sections.additional_information'))
+                                    ->schema([
+                                        TextEntry::make('payment_method')
+                                            ->label(__('admin/transaction-resource.fields.payment_method'))
+                                            ->badge()
+                                            ->formatStateUsing(fn (?string $state): string => $state ? ucfirst(str_replace('_', ' ', $state)) : '-'),
+                                        TextEntry::make('payment_type')
+                                            ->label(__('admin/transaction-resource.fields.payment_type'))
+                                            ->placeholder(__('messages.midtrans_channel_pending'))
+                                            ->badge()
+                                            ->formatStateUsing(fn (?string $state): string => $state ? ucfirst(str_replace('_', ' ', $state)) : '-'),
+                                        TextEntry::make('billing_due_date')
+                                            ->label('Jatuh Tempo Tagihan')
+                                            ->date('d M Y')
+                                            ->visible(fn (Transaction $record): bool => $record->isFullCreditPayment())
+                                            ->placeholder(__('admin/transaction-resource.entries.not_set')),
+                                        TextEntry::make('timelimit')
+                                            ->label(__('admin/transaction-resource.entries.payment_deadline'))
+                                            ->dateTime('d M Y, H:i')
+                                            ->visible(fn (Transaction $record): bool => $record->payment_method === 'midtrans')
+                                            ->placeholder(__('admin/transaction-resource.entries.not_set')),
+                                        TextEntry::make('request_cancellation')
+                                            ->label(__('admin/transaction-resource.entries.cancellation_request'))
+                                            ->formatStateUsing(fn (bool $state) => $state ? __('Yes') : __('No'))
+                                            ->color(fn (bool $state) => $state ? 'danger' : 'gray'),
+                                    ])
+                                    ->columns(2),
+                                Section::make('Informasi Cicilan')
+                                    ->icon('heroicon-o-credit-card')
+                                    ->visible(fn (Transaction $record): bool => $record->payment_type === 'installment' && $record->installment()->exists())
+                                    ->schema([
+                                        TextEntry::make('installment.monthly_amount')->label('Angsuran per Bulan')->money('IDR'),
+                                        TextEntry::make('installment.tenor')->label('Tenor')->suffix(' bulan'),
+                                        TextEntry::make('installment.total_amount')->label('Total Cicilan')->money('IDR'),
+                                        TextEntry::make('installment.paid_installments')
+                                            ->label('Angsuran Terbayar')
+                                            ->formatStateUsing(fn (Transaction $record): string => sprintf('%d / %d', $record->installment?->paid_installments ?? 0, $record->installment?->tenor ?? 0)),
+                                        TextEntry::make('installment.status')
+                                            ->label('Status Cicilan')->badge()
+                                            ->color(fn (?string $state): string => match ($state) {
+                                                'completed' => 'success', 'overdue' => 'danger', 'defaulted' => 'gray', default => 'warning'
+                                            })
+                                            ->formatStateUsing(fn (?string $state): string => $state ? __('admin/installment-resource.status_options.'.$state) : '-'),
+                                        TextEntry::make('installment.start_date')->label('Mulai Cicilan')->date('d M Y'),
+                                        TextEntry::make('installment.expected_end_date')->label('Estimasi Selesai')->date('d M Y'),
+                                        TextEntry::make('installment.code')
+                                            ->label('Detail Jadwal Cicilan')
+                                            ->url(fn (Transaction $record): ?string => $record->installment ? InstallmentResource::getUrl('view', ['record' => $record->installment]) : null)
+                                            ->color('primary')->icon('heroicon-o-arrow-top-right-on-square'),
+                                    ])
+                                    ->columns(4),
+                            ]),
+                        Tab::make('Riwayat Midtrans')
+                            ->icon('heroicon-o-credit-card')
+                            ->visible(fn (Transaction $record): bool => $record->payment_method === 'midtrans')
+                            ->schema([
+                                LivewireComponent::make(MidtransPaymentHistory::class)
+                                    ->columnSpanFull()
+                                    ->lazy(),
+                            ]),
+                    ])
+                    ->columnSpanFull(),
 
                 Section::make(__('admin/transaction-resource.sections.vouchers_applied'))
                     ->icon('heroicon-o-ticket')
@@ -567,66 +663,6 @@ class ViewTransaction extends ViewRecord
                             ->color('info'),
                     ]),
 
-                Section::make(__('admin/transaction-resource.sections.additional_information'))
-                    ->icon('heroicon-o-information-circle')
-                    ->schema([
-                        TextEntry::make('payment_method')
-                            ->label(__('admin/transaction-resource.fields.payment_method'))
-                            ->badge()
-                            ->formatStateUsing(fn (?string $state): string => $state ? ucfirst(str_replace('_', ' ', $state)) : '-'),
-                        TextEntry::make('midtrans_order_ids')
-                            ->label(__('messages.midtrans_order_ids'))
-                            ->visible(fn (Transaction $record): bool => $record->payment_method === 'midtrans')
-                            ->state(fn (Transaction $record): array => $record->midtransPaymentAttempts()
-                                ->latest('id')->pluck('order_id')->all() ?: [$record->uuid])
-                            ->listWithLineBreaks()
-                            ->copyable()
-                            ->columnSpanFull(),
-                        TextEntry::make('payment_type')
-                            ->label(__('admin/transaction-resource.fields.payment_type'))
-                            ->placeholder(__('messages.midtrans_channel_pending'))
-                            ->badge()
-                            ->formatStateUsing(fn (?string $state): string => $state ? ucfirst(str_replace('_', ' ', $state)) : '-'),
-                        TextEntry::make('billing_due_date')
-                            ->label('Jatuh Tempo Tagihan')
-                            ->date('d M Y')
-                            ->visible(fn (Transaction $record): bool => $record->isFullCreditPayment())
-                            ->placeholder(__('admin/transaction-resource.entries.not_set')),
-                        TextEntry::make('timelimit')
-                            ->label(__('admin/transaction-resource.entries.payment_deadline'))
-                            ->dateTime('d M Y, H:i')
-                            ->visible(fn (Transaction $record): bool => $record->payment_method === 'midtrans')
-                            ->placeholder(__('admin/transaction-resource.entries.not_set')),
-                        TextEntry::make('request_cancellation')
-                            ->label(__('admin/transaction-resource.entries.cancellation_request'))
-                            ->formatStateUsing(fn (bool $state) => $state ? __('Yes') : __('No'))
-                            ->color(fn (bool $state) => $state ? 'danger' : 'gray'),
-
-                    ])->columns(2),
-
-                Section::make('Informasi Cicilan')
-                    ->icon('heroicon-o-credit-card')
-                    ->visible(fn (Transaction $record): bool => $record->payment_type === 'installment' && $record->installment()->exists())
-                    ->schema([
-                        TextEntry::make('installment.monthly_amount')->label('Angsuran per Bulan')->money('IDR'),
-                        TextEntry::make('installment.tenor')->label('Tenor')->suffix(' bulan'),
-                        TextEntry::make('installment.total_amount')->label('Total Cicilan')->money('IDR'),
-                        TextEntry::make('installment.paid_installments')
-                            ->label('Angsuran Terbayar')
-                            ->formatStateUsing(fn (Transaction $record): string => sprintf('%d / %d', $record->installment?->paid_installments ?? 0, $record->installment?->tenor ?? 0)),
-                        TextEntry::make('installment.status')
-                            ->label('Status Cicilan')->badge()
-                            ->color(fn (?string $state): string => match ($state) {
-                                'completed' => 'success', 'overdue' => 'danger', 'defaulted' => 'gray', default => 'warning'
-                            })
-                            ->formatStateUsing(fn (?string $state): string => $state ? __('admin/installment-resource.status_options.'.$state) : '-'),
-                        TextEntry::make('installment.start_date')->label('Mulai Cicilan')->date('d M Y'),
-                        TextEntry::make('installment.expected_end_date')->label('Estimasi Selesai')->date('d M Y'),
-                        TextEntry::make('installment.code')
-                            ->label('Detail Jadwal Cicilan')
-                            ->url(fn (Transaction $record): ?string => $record->installment ? InstallmentResource::getUrl('view', ['record' => $record->installment]) : null)
-                            ->color('primary')->icon('heroicon-o-arrow-top-right-on-square'),
-                    ])->columns(4),
             ])->columns(1);
     }
 

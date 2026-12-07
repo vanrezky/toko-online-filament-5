@@ -4,7 +4,6 @@ namespace App\Providers;
 
 use App\Models\Customer;
 use App\Models\SchoolUnit;
-use App\Models\Transaction;
 use App\Modules\Platform\Health\Checks\ApplicationHealthCheck;
 use App\Modules\Platform\Integration\Support\IntegrationCorrelationContext;
 use App\Modules\Platform\Support\Correlation;
@@ -14,7 +13,6 @@ use App\Modules\TransactionReceipt\Services\DompdfReceiptRenderer;
 use App\Modules\TransactionReceipt\Services\TransactionReceiptDataMapper;
 use App\Observers\CustomerObserver;
 use App\Observers\SchoolUnitObserver;
-use App\Observers\TransactionObserver;
 use App\Overrides\Superconductor\LaravelVibes\Mcp\Capabilities\Prompts\ReadLogPrompt;
 use App\Support\MediaLibrary\UploadPathGenerator;
 use Illuminate\Console\Events\CommandStarting;
@@ -66,7 +64,6 @@ class AppServiceProvider extends ServiceProvider
 
         JsonResource::withoutWrapping();
 
-        Transaction::observe(TransactionObserver::class);
         SchoolUnit::observe(SchoolUnitObserver::class);
         Customer::observe(CustomerObserver::class);
 

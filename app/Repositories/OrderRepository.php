@@ -18,6 +18,16 @@ final class OrderRepository
     {
         return Transaction::query()
             ->with([
+                'shippingDetails.warehouse.village',
+                'shippingDetails.warehouse.district',
+                'shippingDetails.warehouse.province',
+                'address.province',
+                'address.district',
+                'address.subDistrict',
+                'address.village',
+                'installment.installmentPlan',
+                'products.review',
+                'vouchers',
                 'products' => function (Relation $query): void {
                     $query->select(
                         'id', 'uuid', 'transaction_id', 'product_id', 'warehouse_id',
@@ -27,9 +37,35 @@ final class OrderRepository
                 },
             ])
             ->where('customer_id', $customer->getKey())
-            ->when($status !== 'all', fn (Builder $query): Builder => $query->where('status', $status))
+            ->when($status !== 'all', function (Builder $query) use ($status): void {
+                $pickedUp = fn (Builder $packages) => $packages->where('status', 'picked_up');
+                $pickupPending = fn (Builder $packages) => $packages
+                    ->whereRaw('LOWER(courier_code) = ?', [CourierCode::PICKUP->value])
+                    ->where('status', '!=', 'picked_up');
+                $deliveryPending = fn (Builder $packages) => $packages
+                    ->whereRaw('LOWER(courier_code) != ?', [CourierCode::PICKUP->value])
+                    ->where('status', '!=', 'delivered');
+
+                $fulfillmentStarted = fn (Builder $packages) => $packages->whereIn('status', ['in_transit', 'delivered', 'picked_up']);
+
+                match ($status) {
+                    'packed' => $query->where('status', 'packed')->whereDoesntHave('shippingDetails', $fulfillmentStarted),
+                    'in_transit' => $query->where(fn (Builder $orders) => $orders
+                        ->where('status', 'packed')->whereHas('shippingDetails', $fulfillmentStarted)
+                        ->orWhere(fn (Builder $orders) => $orders->where('status', 'shipped')
+                            ->whereHas('shippingDetails', $pickupPending)->whereDoesntHave('shippingDetails', $deliveryPending))),
+                    'picked_up' => $query->whereHas('shippingDetails', $pickedUp),
+                    'shipped' => $query->where('status', 'shipped')->where(fn (Builder $orders) => $orders
+                        ->whereDoesntHave('shippingDetails', $pickupPending)->orWhereHas('shippingDetails', $deliveryPending)),
+                    default => $query->where('status', $status),
+                };
+            })
             ->latest()
-            ->paginate($perPage, ['id', 'uuid', 'code', 'customer_id', 'status', 'billing_status', 'shipping_cost', 'cod_fee', 'created_at', 'timelimit'])
+            ->paginate($perPage, [
+                'id', 'uuid', 'code', 'customer_id', 'customer_address_id', 'status', 'billing_status', 'payment_method',
+                'payment_type', 'shipping_cost', 'cod_fee', 'cod', 'created_at', 'updated_at', 'timelimit',
+                'customer_timezone', 'weight', 'installment_plan_id', 'billing_due_date', 'delivery_date', 'complete_date', 'notes',
+            ])
             ->withQueryString();
     }
 
@@ -42,6 +78,7 @@ final class OrderRepository
             'shippingDetails.warehouse.province',
             'vouchers',
             'products.review',
+            'installment.installmentPlan',
             'products' => function (Relation $query): void {
                 $query->select(
                     'id', 'uuid', 'transaction_id', 'product_id', 'warehouse_id',

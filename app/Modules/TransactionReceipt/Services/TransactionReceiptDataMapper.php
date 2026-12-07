@@ -39,7 +39,7 @@ final class TransactionReceiptDataMapper implements ReceiptDataMapperContract
             ? Courier::query()->where('code', $shipping->courier_code)->first()
             : null;
         $orderCode = (string) ($transaction->code ?: $transaction->uuid ?: $transaction->getKey());
-        $barcodeValue = (string) ($transaction->receipt_code ?: $orderCode);
+        $barcodeValue = (string) ($shipping?->receipt_code ?: $orderCode);
 
         return new TransactionReceiptData(
             storeName: (string) ($this->settings->site_name ?: config('app.name')),
@@ -51,7 +51,7 @@ final class TransactionReceiptDataMapper implements ReceiptDataMapperContract
             receiverPhone: $this->nullableText($transaction->address?->phone ?: $transaction->customer?->phone),
             receiverAddress: $this->address($transaction),
             orderCode: $orderCode,
-            trackingCode: $this->nullableText($transaction->receipt_code),
+            trackingCode: $this->nullableText($shipping?->receipt_code),
             orderDate: optional($transaction->created_at)->format('d M Y H:i') ?: '-',
             courierName: (string) ($shipping?->courier_name ?: $shipping?->courier_code ?: 'Pickup'),
             courierLogo: $this->publicImage($courier?->logo),
