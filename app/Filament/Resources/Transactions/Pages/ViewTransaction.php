@@ -16,15 +16,15 @@ use Exception;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\EditAction;
+use Filament\Forms\Components\TextInput;
 use Filament\Infolists\Components\ImageEntry;
 use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\RepeatableEntry\TableColumn;
 use Filament\Infolists\Components\TextEntry;
-use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
-use Filament\Schemas\Components\Flex;
 use Filament\Schemas\Components\Actions;
+use Filament\Schemas\Components\Flex;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Livewire as LivewireComponent;
 use Filament\Schemas\Components\Section;
@@ -32,7 +32,6 @@ use Filament\Schemas\Components\Tabs;
 use Filament\Schemas\Components\Tabs\Tab;
 use Filament\Schemas\Schema;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\HtmlString;
 use Throwable;
 
 class ViewTransaction extends ViewRecord
@@ -148,7 +147,7 @@ class ViewTransaction extends ViewRecord
 
         if (in_array($record->status, [TransactionStatus::delivered, TransactionStatus::picked_up], true)) {
             $actions[] = Action::make('completeOrder')
-                    ->authorize(fn (): bool => TransactionResource::canEdit($record))
+                ->authorize(fn (): bool => TransactionResource::canEdit($record))
                 ->label('Tandai pesanan selesai')
                 ->icon('heroicon-o-check-badge')
                 ->color('success')
@@ -190,7 +189,7 @@ class ViewTransaction extends ViewRecord
 
         if ($record->billing_status === 'pending' || $record->billing_status === 'failed') {
             $actions[] = Action::make('markBillingSubmitted')
-                    ->authorize(fn (): bool => TransactionResource::canEdit($record))
+                ->authorize(fn (): bool => TransactionResource::canEdit($record))
                 ->label('Tandai Tagihan Diajukan')
                 ->icon('heroicon-o-paper-airplane')
                 ->color('warning')
@@ -200,7 +199,7 @@ class ViewTransaction extends ViewRecord
 
         if ($record->billing_status === 'submitted') {
             $actions[] = Action::make('markBillingPaid')
-                    ->authorize(fn (): bool => TransactionResource::canEdit($record))
+                ->authorize(fn (): bool => TransactionResource::canEdit($record))
                 ->label('Tandai Tagihan Lunas')
                 ->icon('heroicon-o-check-badge')
                 ->color('success')
@@ -208,7 +207,7 @@ class ViewTransaction extends ViewRecord
                 ->action(fn () => $this->updateBillingStatus('paid'));
 
             $actions[] = Action::make('markBillingFailed')
-                    ->authorize(fn (): bool => TransactionResource::canEdit($record))
+                ->authorize(fn (): bool => TransactionResource::canEdit($record))
                 ->label('Tandai Tagihan Gagal')
                 ->icon('heroicon-o-exclamation-triangle')
                 ->color('danger')
@@ -308,21 +307,21 @@ class ViewTransaction extends ViewRecord
                             ])->columns(2),
 
                         Section::make(__('admin/transaction-resource.sections.customer_information').' / '.__('admin/transaction-resource.sections.order_summary'))
-                        ->icon('heroicon-o-user')
-                        ->schema([
-                            TextEntry::make('customer.full_name')
-                                ->label(__('admin/transaction-resource.entries.name').':')
-                                ->icon('heroicon-o-user')
-                                ->iconColor('primary'),
-                            TextEntry::make('customer.email')
-                                ->label(__('admin/transaction-resource.entries.email').':')
-                                ->icon('heroicon-o-envelope')
-                                ->iconColor('primary'),
-                            TextEntry::make('customer.phone')
-                                ->label(__('admin/transaction-resource.entries.phone').':')
-                                ->icon('heroicon-o-phone')
-                                ->iconColor('primary'),
-                            TextEntry::make('subtotal')
+                            ->icon('heroicon-o-user')
+                            ->schema([
+                                TextEntry::make('customer.full_name')
+                                    ->label(__('admin/transaction-resource.entries.name').':')
+                                    ->icon('heroicon-o-user')
+                                    ->iconColor('primary'),
+                                TextEntry::make('customer.email')
+                                    ->label(__('admin/transaction-resource.entries.email').':')
+                                    ->icon('heroicon-o-envelope')
+                                    ->iconColor('primary'),
+                                TextEntry::make('customer.phone')
+                                    ->label(__('admin/transaction-resource.entries.phone').':')
+                                    ->icon('heroicon-o-phone')
+                                    ->iconColor('primary'),
+                                TextEntry::make('subtotal')
                                     ->label(__('admin/transaction-resource.entries.subtotal'))
                                     ->money('IDR'),
                                 TextEntry::make('total_discount')
@@ -428,7 +427,7 @@ class ViewTransaction extends ViewRecord
 
                                     if (! $isPickup) {
                                         $actions[] = Action::make('saveTracking')
-                    ->authorize(fn (): bool => TransactionResource::canEdit($record))
+                                            ->authorize(fn (): bool => TransactionResource::canEdit($record))
                                             ->label('Simpan resi')
                                             ->icon('heroicon-o-pencil-square')
                                             ->color('gray')
@@ -448,7 +447,7 @@ class ViewTransaction extends ViewRecord
 
                                     if ($isPickup && $status === 'packed') {
                                         $actions[] = Action::make('readyForPickup')
-                    ->authorize(fn (): bool => TransactionResource::canEdit($record))
+                                            ->authorize(fn (): bool => TransactionResource::canEdit($record))
                                             ->label('Konfirmasi siap diambil')
                                             ->color('warning')
                                             ->requiresConfirmation()
@@ -457,7 +456,7 @@ class ViewTransaction extends ViewRecord
 
                                     if ($isPickup && $status === 'ready_for_pickup') {
                                         $actions[] = Action::make('pickedUp')
-                    ->authorize(fn (): bool => TransactionResource::canEdit($record))
+                                            ->authorize(fn (): bool => TransactionResource::canEdit($record))
                                             ->label('Konfirmasi sudah diambil')
                                             ->color('success')
                                             ->requiresConfirmation()
