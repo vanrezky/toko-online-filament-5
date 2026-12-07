@@ -482,8 +482,11 @@ class MidtransGatewayIntegrationLoggingTest extends TestCase
     public function test_filament_renders_tracking_actions_for_a_warehouse_shipment(): void
     {
         $transaction = $this->createTransaction(withProduct: true);
+        $productLine = $transaction->products()->firstOrFail();
+        $productLine->update(['product_name' => 'SingleWarehouseProduct']);
+
         $transaction->shippingDetails()->create([
-            'warehouse_id' => $transaction->products()->firstOrFail()->warehouse_id,
+            'warehouse_id' => $productLine->warehouse_id,
             'courier_code' => 'jne',
             'courier_name' => 'JNE',
             'price' => 0,
@@ -493,9 +496,15 @@ class MidtransGatewayIntegrationLoggingTest extends TestCase
 
         $this->actingAs(User::factory()->create(['is_super_user' => true]));
 
-        Livewire::test(ViewTransaction::class, ['record' => $transaction->getRouteKey()])
+        $page = Livewire::test(ViewTransaction::class, ['record' => $transaction->getRouteKey()])
             ->assertSee('Simpan resi')
             ->assertSee('DEMO-123');
+        $this->assertSame(1, substr_count($page->html(), 'SingleWarehouseProduct'));
+
+        $transaction->shippingDetails()->delete();
+        $page = Livewire::test(ViewTransaction::class, ['record' => $transaction->getRouteKey()])
+            ->assertDontSee('Simpan resi');
+        $this->assertSame(1, substr_count($page->html(), 'SingleWarehouseProduct'));
     }
 
     public function test_verified_midtrans_bank_transfer_persists_bank_specific_payment_type(): void

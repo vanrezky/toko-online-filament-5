@@ -304,10 +304,22 @@ class ViewTransaction extends ViewRecord
                                     ->columnSpanFull(),
                             ])->columns(2),
 
-                        Section::make(__('admin/transaction-resource.sections.order_summary'))
-                            ->icon('heroicon-o-currency-dollar')
-                            ->schema([
-                                TextEntry::make('subtotal')
+                        Section::make(__('admin/transaction-resource.sections.customer_information').' / '.__('admin/transaction-resource.sections.order_summary'))
+                        ->icon('heroicon-o-user')
+                        ->schema([
+                            TextEntry::make('customer.full_name')
+                                ->label(__('admin/transaction-resource.entries.name').':')
+                                ->icon('heroicon-o-user')
+                                ->iconColor('primary'),
+                            TextEntry::make('customer.email')
+                                ->label(__('admin/transaction-resource.entries.email').':')
+                                ->icon('heroicon-o-envelope')
+                                ->iconColor('primary'),
+                            TextEntry::make('customer.phone')
+                                ->label(__('admin/transaction-resource.entries.phone').':')
+                                ->icon('heroicon-o-phone')
+                                ->iconColor('primary'),
+                            TextEntry::make('subtotal')
                                     ->label(__('admin/transaction-resource.entries.subtotal'))
                                     ->money('IDR'),
                                 TextEntry::make('total_discount')
@@ -370,101 +382,6 @@ class ViewTransaction extends ViewRecord
                             ])->columns(2),
                     ]),
 
-                Grid::make(['lg' => 2])->schema([
-                    Section::make(__('admin/transaction-resource.sections.products'))
-                        ->icon('heroicon-o-shopping-cart')
-                        ->schema([
-                            RepeatableEntry::make('products')
-                                ->hiddenLabel()
-                                ->extraAttributes(['class' => 'transaction-product-list'])
-                                ->table([
-                                    TableColumn::make(__('admin/transaction-resource.entries.product')),
-                                    TableColumn::make('Variant'),
-                                    TableColumn::make('Qty'),
-                                    TableColumn::make(__('admin/transaction-resource.entries.price')),
-                                ])
-                                ->schema([
-                                    Flex::make([
-                                        ImageEntry::make('product_snapshot.featured_image_url')
-                                            ->hiddenLabel()
-                                            ->defaultImageUrl(asset('images/placeholders/product-snapshot.svg'))
-                                            ->width(40)
-                                            ->height(40)
-                                            ->extraImgAttributes([
-                                                'alt' => '',
-                                                'loading' => 'lazy',
-                                                'class' => 'rounded object-cover',
-                                            ])
-                                            ->grow(false),
-                                        TextEntry::make('display_product_name')
-                                            ->label(__('admin/transaction-resource.entries.product'))
-                                            ->hiddenLabel()
-                                            ->wrap(),
-                                    ])->dense()->verticalAlignment('center'),
-                                    TextEntry::make('display_variant_name')
-                                        ->label('Variant')
-                                        ->placeholder('-'),
-                                    TextEntry::make('quantity')
-                                        ->label('Qty'),
-                                    TextEntry::make('price')
-                                        ->label(__('admin/transaction-resource.entries.price'))
-                                        ->money('IDR'),
-                                ]),
-                        ]),
-
-                    Section::make(__('admin/transaction-resource.sections.customer_information'))
-                        ->icon('heroicon-o-user')
-                        ->schema([
-                            TextEntry::make('customer.full_name')
-                                ->label(__('admin/transaction-resource.entries.name').':')
-                                ->icon('heroicon-o-user')
-                                ->iconColor('primary'),
-                            TextEntry::make('customer.email')
-                                ->label(__('admin/transaction-resource.entries.email').':')
-                                ->icon('heroicon-o-envelope')
-                                ->iconColor('primary'),
-                            TextEntry::make('customer.phone')
-                                ->label(__('admin/transaction-resource.entries.phone').':')
-                                ->icon('heroicon-o-phone')
-                                ->iconColor('primary'),
-                            TextEntry::make('address.full_address')
-                                ->label(__('admin/transaction-resource.entries.shipping_address').':')
-                                ->icon('heroicon-o-map-pin')
-                                ->iconColor('primary')
-                                ->visible(function (Transaction $record): bool {
-                                    $details = $record->shippingDetails;
-
-                                    if ($details->isEmpty()) {
-                                        return false;
-                                    }
-
-                                    return ! $details->every(
-                                        fn ($detail) => strtolower((string) $detail->courier_code) === CourierCode::PICKUP->value
-                                    );
-                                })
-                                ->getStateUsing(function (Transaction $record): string {
-                                    $details = $record->shippingDetails;
-
-                                    if ($details->isNotEmpty() && $details->every(fn ($detail) => strtolower((string) $detail->courier_code) === CourierCode::PICKUP->value)) {
-                                        return __('admin/transaction-resource.columns.pickup_no_address');
-                                    }
-
-                                    if (! $record->address) {
-                                        return __('admin/transaction-resource.entries.not_set');
-                                    }
-
-                                    return implode(', ', array_filter([
-                                        $record->address->address,
-                                        $record->address->village?->name,
-                                        $record->address->subDistrict?->name,
-                                        $record->address->district?->name,
-                                        $record->address->province?->name,
-                                        $record->address->postal_code,
-                                    ]));
-                                }),
-                        ])->inlineLabel(),
-                ]),
-
                 Section::make(__('admin/transaction-resource.sections.shipping_information'))
                     ->icon('heroicon-o-truck')
                     ->schema([
@@ -476,17 +393,24 @@ class ViewTransaction extends ViewRecord
                             ->state(function (Transaction $record): array {
                                 $productsByWarehouse = $record->products->groupBy('warehouse_id');
 
-                                return $record->shippingDetails
-                                    ->groupBy('warehouse_id')
-                                    ->map(fn ($shipments, $warehouseId): array => [
-                                        'warehouse' => $shipments->first()->warehouse?->name,
-                                        'detail_id' => $shipments->first()->getKey(),
-                                        'shipment_status' => $shipments->first()->status,
-                                        'shipment_courier_code' => $shipments->first()->courier_code,
-                                        'shipment_receipt_code' => $shipments->first()->receipt_code,
-                                        'shipments' => $shipments->values()->all(),
-                                        'products' => $productsByWarehouse->get($warehouseId)?->values()->all() ?? [],
-                                    ])
+                                $shipmentsByWarehouse = $record->shippingDetails->groupBy('warehouse_id');
+
+                                return $shipmentsByWarehouse->keys()->merge($productsByWarehouse->keys())
+                                    ->unique()
+                                    ->map(function ($warehouseId) use ($shipmentsByWarehouse, $productsByWarehouse): array {
+                                        $shipments = $shipmentsByWarehouse->get($warehouseId);
+                                        $detail = $shipments?->first();
+
+                                        return [
+                                            'warehouse' => $detail?->warehouse?->name ?? __('Gudang #').$warehouseId,
+                                            'detail_id' => $detail?->getKey(),
+                                            'shipment_status' => $detail?->status,
+                                            'shipment_courier_code' => $detail?->courier_code,
+                                            'shipment_receipt_code' => $detail?->receipt_code,
+                                            'shipments' => $shipments?->values()->all() ?? [],
+                                            'products' => $productsByWarehouse->get($warehouseId)?->values()->all() ?? [],
+                                        ];
+                                    })
                                     ->values()
                                     ->all();
                             })
@@ -633,6 +557,7 @@ class ViewTransaction extends ViewRecord
                                     ->contained(false),
                                 RepeatableEntry::make('products')
                                     ->label(__('admin/transaction-resource.sections.products'))
+                                    ->extraAttributes(['class' => 'transaction-product-list'])
                                     ->placeholder(__('admin/transaction-resource.entries.not_set'))
                                     ->table([
                                         TableColumn::make(__('admin/transaction-resource.entries.product')),
