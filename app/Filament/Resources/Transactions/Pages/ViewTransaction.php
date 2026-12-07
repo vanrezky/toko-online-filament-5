@@ -496,14 +496,16 @@ class ViewTransaction extends ViewRecord
                                     ->label(__('admin/transaction-resource.entries.warehouse'))
                                     ->weight('bold')
                                     ->placeholder(__('admin/transaction-resource.entries.not_set')),
-                                Actions::make(function (array $state, Transaction $record): array {
-                                    if ($record->status === TransactionStatus::cancelled) {
+                                Actions::make(function (Actions $component, Transaction $record): array {
+                                    $shipment = $component->getContainer()->getConstantState();
+                                    $detailId = (int) data_get($shipment, 'detail_id');
+
+                                    if ($detailId === 0 || $record->status === TransactionStatus::cancelled) {
                                         return [];
                                     }
 
-                                    $detailId = (int) ($state['detail_id'] ?? 0);
-                                    $status = (string) ($state['shipment_status'] ?? 'packed');
-                                    $isPickup = strtolower((string) ($state['shipment_courier_code'] ?? '')) === CourierCode::PICKUP->value;
+                                    $status = (string) (data_get($shipment, 'shipment_status') ?? 'packed');
+                                    $isPickup = strtolower((string) data_get($shipment, 'shipment_courier_code')) === CourierCode::PICKUP->value;
                                     $service = app(WarehouseShipmentService::class);
                                     $documentService = app(TransactionShipmentDocumentService::class);
                                     $actions = [];
@@ -520,7 +522,7 @@ class ViewTransaction extends ViewRecord
                                                     ->maxLength(255)
                                                     ->nullable(),
                                             ])
-                                            ->fillForm(['receipt_code' => $state['shipment_receipt_code'] ?? null])
+                                            ->fillForm(['receipt_code' => data_get($shipment, 'shipment_receipt_code')])
                                             ->action(function (array $data) use ($service, $record, $detailId): void {
                                                 $service->saveTracking($record, $detailId, $data['receipt_code'] ?? null);
                                                 Notification::make()->title('Resi berhasil disimpan')->success()->send();
