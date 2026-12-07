@@ -385,9 +385,6 @@ class ViewTransaction extends ViewRecord
                 Section::make(__('admin/transaction-resource.sections.shipping_information'))
                     ->icon('heroicon-o-truck')
                     ->schema([
-                        TextEntry::make('weight')
-                            ->label(__('admin/transaction-resource.entries.weight'))
-                            ->suffix(' gram'),
                         RepeatableEntry::make('warehouse_shipments')
                             ->hiddenLabel()
                             ->state(function (Transaction $record): array {
@@ -651,6 +648,7 @@ class ViewTransaction extends ViewRecord
                             ]),
                             ]),
                         Section::make('Alamat Pengiriman Tujuan')
+                            ->columnSpanFull()
                             ->icon('heroicon-o-map-pin')
                             ->schema([
                                 TextEntry::make('address.name')->label('Nama penerima')->placeholder('-'),

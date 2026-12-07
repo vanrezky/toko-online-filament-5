@@ -292,7 +292,7 @@ const statusDates = computed(() => {
                                     </span>
                                 </div>
                                 <div
-                                    v-if="order.billing_status === 'pending' && paymentDeadline"
+                                    v-if="order.payment_method === 'midtrans' && order.billing_status === 'pending' && paymentDeadline"
                                     class="space-y-1 rounded-lg border p-3 text-foreground"
                                     :class="isPaymentExpired ? 'border-destructive/30 bg-destructive/10' : 'border-primary/25 bg-primary/10'"
                                 >
