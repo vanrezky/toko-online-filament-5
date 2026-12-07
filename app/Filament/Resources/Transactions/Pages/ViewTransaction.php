@@ -7,7 +7,7 @@ use App\Enums\TransactionBillingStatus;
 use App\Enums\TransactionStatus;
 use App\Filament\Resources\Installments\InstallmentResource;
 use App\Filament\Resources\Transactions\TransactionResource;
-use App\Livewire\Transactions\MidtransLogHistory;
+use App\Livewire\Transactions\MidtransPaymentHistory;
 use App\Models\Transaction;
 use App\Modules\TransactionReceipt\Services\TransactionInvoiceService;
 use App\Modules\TransactionReceipt\Services\TransactionShipmentDocumentService;
@@ -645,27 +645,26 @@ class ViewTransaction extends ViewRecord
                                     ])
                                     ->columns(4),
                             ]),
-                        Tab::make('Alamat Pengiriman Tujuan')
-                            ->icon('heroicon-o-map-pin')
-                            ->schema([
-                                Section::make('Alamat Pengiriman Tujuan')
-                                    ->schema([
-                                        TextEntry::make('address.name')->label('Nama penerima')->placeholder('-'),
-                                        TextEntry::make('address.phone')->label('Telepon')->placeholder('-'),
-                                        TextEntry::make('address.full_address')->label('Alamat lengkap')->placeholder('-')->columnSpanFull(),
-                                        TextEntry::make('address.postal_code')->label('Kode pos')->placeholder('-'),
-                                    ])
-                                    ->columns(2),
-                            ]),
-                        Tab::make('Log Midtrans')
+                        Tab::make('Riwayat Midtrans')
                             ->icon('heroicon-o-credit-card')
                             ->visible(fn (Transaction $record): bool => $record->payment_method === 'midtrans')
                             ->schema([
-                                LivewireComponent::make(MidtransLogHistory::class)
+                                LivewireComponent::make(MidtransPaymentHistory::class)
                                     ->lazy(),
                             ]),
                     ])
                     ->columnSpanFull(),
+
+                Section::make('Alamat Pengiriman Tujuan')
+                    ->columnSpanFull()
+                    ->icon('heroicon-o-map-pin')
+                    ->schema([
+                        TextEntry::make('address.name')->label('Nama penerima')->placeholder('-'),
+                        TextEntry::make('address.phone')->label('Telepon')->placeholder('-'),
+                        TextEntry::make('address.full_address')->label('Alamat lengkap')->placeholder('-')->columnSpanFull(),
+                        TextEntry::make('address.postal_code')->label('Kode pos')->placeholder('-'),
+                    ])
+                    ->columns(2),
 
                 Section::make(__('admin/transaction-resource.sections.vouchers_applied'))
                     ->icon('heroicon-o-ticket')
