@@ -650,6 +650,7 @@ class ViewTransaction extends ViewRecord
                             ->visible(fn (Transaction $record): bool => $record->payment_method === 'midtrans')
                             ->schema([
                                 LivewireComponent::make(MidtransPaymentHistory::class)
+                                    ->columnSpanFull()
                                     ->lazy(),
                             ]),
                     ])
