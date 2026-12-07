@@ -6,8 +6,8 @@ use App\Enums\CourierCode;
 use App\Enums\TransactionBillingStatus;
 use App\Enums\TransactionStatus;
 use App\Filament\Resources\Installments\InstallmentResource;
-use App\Filament\Resources\IntegrationLogs\IntegrationLogResource;
 use App\Filament\Resources\Transactions\TransactionResource;
+use App\Livewire\Transactions\MidtransLogHistory;
 use App\Models\Transaction;
 use App\Modules\TransactionReceipt\Services\TransactionInvoiceService;
 use App\Modules\TransactionReceipt\Services\TransactionShipmentDocumentService;
@@ -26,7 +26,10 @@ use Filament\Resources\Pages\ViewRecord;
 use Filament\Schemas\Components\Flex;
 use Filament\Schemas\Components\Actions;
 use Filament\Schemas\Components\Grid;
+use Filament\Schemas\Components\Livewire as LivewireComponent;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Tabs;
+use Filament\Schemas\Components\Tabs\Tab;
 use Filament\Schemas\Schema;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\HtmlString;
@@ -371,14 +374,6 @@ class ViewTransaction extends ViewRecord
 
                                         return '-';
                                     }),
-                                TextEntry::make('midtrans_history_link')
-                                    ->label('Riwayat pembayaran')
-                                    ->state('Lihat riwayat Midtrans')
-                                    ->url('#midtrans-history')
-                                    ->openUrlInNewTab(false)
-                                    ->visible(fn (Transaction $record): bool => $record->payment_method === 'midtrans')
-                                    ->color('primary')
-                                    ->icon('heroicon-o-arrow-down'),
                             ])->columns(2),
                     ]),
 
@@ -594,70 +589,84 @@ class ViewTransaction extends ViewRecord
                             ->columnSpanFull(),
                     ])->columns(2),
 
-                Grid::make(['lg' => 2])
-                    ->schema([
-                        Section::make(__('messages.midtrans_order_ids'))
-                            ->extraAttributes(['id' => 'midtrans-history'])
+                Tabs::make('transactionDetails')
+                    ->tabs([
+                        Tab::make(__('admin/transaction-resource.sections.additional_information'))
+                            ->icon('heroicon-o-information-circle')
+                            ->schema([
+                                Section::make(__('admin/transaction-resource.sections.additional_information'))
+                                    ->schema([
+                                        TextEntry::make('payment_method')
+                                            ->label(__('admin/transaction-resource.fields.payment_method'))
+                                            ->badge()
+                                            ->formatStateUsing(fn (?string $state): string => $state ? ucfirst(str_replace('_', ' ', $state)) : '-'),
+                                        TextEntry::make('payment_type')
+                                            ->label(__('admin/transaction-resource.fields.payment_type'))
+                                            ->placeholder(__('messages.midtrans_channel_pending'))
+                                            ->badge()
+                                            ->formatStateUsing(fn (?string $state): string => $state ? ucfirst(str_replace('_', ' ', $state)) : '-'),
+                                        TextEntry::make('billing_due_date')
+                                            ->label('Jatuh Tempo Tagihan')
+                                            ->date('d M Y')
+                                            ->visible(fn (Transaction $record): bool => $record->isFullCreditPayment())
+                                            ->placeholder(__('admin/transaction-resource.entries.not_set')),
+                                        TextEntry::make('timelimit')
+                                            ->label(__('admin/transaction-resource.entries.payment_deadline'))
+                                            ->dateTime('d M Y, H:i')
+                                            ->visible(fn (Transaction $record): bool => $record->payment_method === 'midtrans')
+                                            ->placeholder(__('admin/transaction-resource.entries.not_set')),
+                                        TextEntry::make('request_cancellation')
+                                            ->label(__('admin/transaction-resource.entries.cancellation_request'))
+                                            ->formatStateUsing(fn (bool $state) => $state ? __('Yes') : __('No'))
+                                            ->color(fn (bool $state) => $state ? 'danger' : 'gray'),
+                                    ])
+                                    ->columns(2),
+                                Section::make('Informasi Cicilan')
+                                    ->icon('heroicon-o-credit-card')
+                                    ->visible(fn (Transaction $record): bool => $record->payment_type === 'installment' && $record->installment()->exists())
+                                    ->schema([
+                                        TextEntry::make('installment.monthly_amount')->label('Angsuran per Bulan')->money('IDR'),
+                                        TextEntry::make('installment.tenor')->label('Tenor')->suffix(' bulan'),
+                                        TextEntry::make('installment.total_amount')->label('Total Cicilan')->money('IDR'),
+                                        TextEntry::make('installment.paid_installments')
+                                            ->label('Angsuran Terbayar')
+                                            ->formatStateUsing(fn (Transaction $record): string => sprintf('%d / %d', $record->installment?->paid_installments ?? 0, $record->installment?->tenor ?? 0)),
+                                        TextEntry::make('installment.status')
+                                            ->label('Status Cicilan')->badge()
+                                            ->color(fn (?string $state): string => match ($state) {
+                                                'completed' => 'success', 'overdue' => 'danger', 'defaulted' => 'gray', default => 'warning'
+                                            })
+                                            ->formatStateUsing(fn (?string $state): string => $state ? __('admin/installment-resource.status_options.'.$state) : '-'),
+                                        TextEntry::make('installment.start_date')->label('Mulai Cicilan')->date('d M Y'),
+                                        TextEntry::make('installment.expected_end_date')->label('Estimasi Selesai')->date('d M Y'),
+                                        TextEntry::make('installment.code')
+                                            ->label('Detail Jadwal Cicilan')
+                                            ->url(fn (Transaction $record): ?string => $record->installment ? InstallmentResource::getUrl('view', ['record' => $record->installment]) : null)
+                                            ->color('primary')->icon('heroicon-o-arrow-top-right-on-square'),
+                                    ])
+                                    ->columns(4),
+                            ]),
+                        Tab::make('Alamat Pengiriman Tujuan')
+                            ->icon('heroicon-o-map-pin')
+                            ->schema([
+                                Section::make('Alamat Pengiriman Tujuan')
+                                    ->schema([
+                                        TextEntry::make('address.name')->label('Nama penerima')->placeholder('-'),
+                                        TextEntry::make('address.phone')->label('Telepon')->placeholder('-'),
+                                        TextEntry::make('address.full_address')->label('Alamat lengkap')->placeholder('-')->columnSpanFull(),
+                                        TextEntry::make('address.postal_code')->label('Kode pos')->placeholder('-'),
+                                    ])
+                                    ->columns(2),
+                            ]),
+                        Tab::make('Log Midtrans')
                             ->icon('heroicon-o-credit-card')
                             ->visible(fn (Transaction $record): bool => $record->payment_method === 'midtrans')
                             ->schema([
-                                RepeatableEntry::make('midtransPaymentAttempts')
-                                    ->hiddenLabel()
-                                    ->state(fn (Transaction $record): array => $record->midtransPaymentAttempts
-                                        ->sortByDesc('id')
-                                        ->map(fn ($attempt): array => [
-                                            'order_id' => $attempt->order_id,
-                                            'mode' => $attempt->mode,
-                                            'created_at' => $attempt->created_at,
-                                            'latest' => $attempt->id === $record->midtransPaymentAttempts->max('id'),
-                                        ])->values()->all())
-                                    ->schema([
-                                        TextEntry::make('order_id')
-                                            ->label('ID transaksi')
-                                            ->copyable(),
-                                        TextEntry::make('latest')
-                                            ->label('Status')
-                                            ->formatStateUsing(fn (bool $state): string => $state ? 'Terbaru' : 'Riwayat')
-                                            ->badge()
-                                            ->color(fn (bool $state): string => $state ? 'success' : 'gray'),
-                                        TextEntry::make('mode')
-                                            ->label('Mode')
-                                            ->placeholder('-'),
-                                        TextEntry::make('created_at')
-                                            ->label('Waktu')
-                                            ->dateTime('d M Y, H:i'),
-                                    ])
-                                    ->columns(2)
-                                    ->placeholder('Belum ada riwayat ID Midtrans.'),
-                                Actions::make([
-                                Action::make('viewMidtransIntegrationLog')
-                                    ->label('Lihat Log Integrasi')
-                                    ->authorize(fn (): bool => IntegrationLogResource::canViewAny())
-                                    ->visible(fn (Transaction $record): bool => $record->paymentResponses->where('provider', 'midtrans')->isNotEmpty())
-                                    ->modalHeading('Log Integrasi Midtrans')
-                                    ->modalContent(function (Transaction $record): HtmlString {
-                                        $payload = $record->paymentResponses->where('provider', 'midtrans')
-                                            ->map->only(['source', 'payment_channel', 'response'])->values();
-
-                                        return new HtmlString('<pre class="overflow-auto whitespace-pre-wrap">'.e(
-                                            $payload->toJson(JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
-                                        ).'</pre>');
-                                    })
-                                    ->modalSubmitAction(false)
-                                    ->modalCancelActionLabel(__('Tutup')),
+                                LivewireComponent::make(MidtransLogHistory::class)
+                                    ->lazy(),
                             ]),
-                            ]),
-                        Section::make('Alamat Pengiriman Tujuan')
-                            ->columnSpanFull()
-                            ->icon('heroicon-o-map-pin')
-                            ->schema([
-                                TextEntry::make('address.name')->label('Nama penerima')->placeholder('-'),
-                                TextEntry::make('address.phone')->label('Telepon')->placeholder('-'),
-                                TextEntry::make('address.full_address')->label('Alamat lengkap')->placeholder('-')->columnSpanFull(),
-                                TextEntry::make('address.postal_code')->label('Kode pos')->placeholder('-'),
-                            ])
-                            ->columns(2),
-                    ]),
+                    ])
+                    ->columnSpanFull(),
 
                 Section::make(__('admin/transaction-resource.sections.vouchers_applied'))
                     ->icon('heroicon-o-ticket')
@@ -686,58 +695,6 @@ class ViewTransaction extends ViewRecord
                             ->color('info'),
                     ]),
 
-                Section::make(__('admin/transaction-resource.sections.additional_information'))
-                    ->icon('heroicon-o-information-circle')
-                    ->schema([
-                        TextEntry::make('payment_method')
-                            ->label(__('admin/transaction-resource.fields.payment_method'))
-                            ->badge()
-                            ->formatStateUsing(fn (?string $state): string => $state ? ucfirst(str_replace('_', ' ', $state)) : '-'),
-                        TextEntry::make('payment_type')
-                            ->label(__('admin/transaction-resource.fields.payment_type'))
-                            ->placeholder(__('messages.midtrans_channel_pending'))
-                            ->badge()
-                            ->formatStateUsing(fn (?string $state): string => $state ? ucfirst(str_replace('_', ' ', $state)) : '-'),
-                        TextEntry::make('billing_due_date')
-                            ->label('Jatuh Tempo Tagihan')
-                            ->date('d M Y')
-                            ->visible(fn (Transaction $record): bool => $record->isFullCreditPayment())
-                            ->placeholder(__('admin/transaction-resource.entries.not_set')),
-                        TextEntry::make('timelimit')
-                            ->label(__('admin/transaction-resource.entries.payment_deadline'))
-                            ->dateTime('d M Y, H:i')
-                            ->visible(fn (Transaction $record): bool => $record->payment_method === 'midtrans')
-                            ->placeholder(__('admin/transaction-resource.entries.not_set')),
-                        TextEntry::make('request_cancellation')
-                            ->label(__('admin/transaction-resource.entries.cancellation_request'))
-                            ->formatStateUsing(fn (bool $state) => $state ? __('Yes') : __('No'))
-                            ->color(fn (bool $state) => $state ? 'danger' : 'gray'),
-
-                    ])->columns(2),
-
-                Section::make('Informasi Cicilan')
-                    ->icon('heroicon-o-credit-card')
-                    ->visible(fn (Transaction $record): bool => $record->payment_type === 'installment' && $record->installment()->exists())
-                    ->schema([
-                        TextEntry::make('installment.monthly_amount')->label('Angsuran per Bulan')->money('IDR'),
-                        TextEntry::make('installment.tenor')->label('Tenor')->suffix(' bulan'),
-                        TextEntry::make('installment.total_amount')->label('Total Cicilan')->money('IDR'),
-                        TextEntry::make('installment.paid_installments')
-                            ->label('Angsuran Terbayar')
-                            ->formatStateUsing(fn (Transaction $record): string => sprintf('%d / %d', $record->installment?->paid_installments ?? 0, $record->installment?->tenor ?? 0)),
-                        TextEntry::make('installment.status')
-                            ->label('Status Cicilan')->badge()
-                            ->color(fn (?string $state): string => match ($state) {
-                                'completed' => 'success', 'overdue' => 'danger', 'defaulted' => 'gray', default => 'warning'
-                            })
-                            ->formatStateUsing(fn (?string $state): string => $state ? __('admin/installment-resource.status_options.'.$state) : '-'),
-                        TextEntry::make('installment.start_date')->label('Mulai Cicilan')->date('d M Y'),
-                        TextEntry::make('installment.expected_end_date')->label('Estimasi Selesai')->date('d M Y'),
-                        TextEntry::make('installment.code')
-                            ->label('Detail Jadwal Cicilan')
-                            ->url(fn (Transaction $record): ?string => $record->installment ? InstallmentResource::getUrl('view', ['record' => $record->installment]) : null)
-                            ->color('primary')->icon('heroicon-o-arrow-top-right-on-square'),
-                    ])->columns(4),
             ])->columns(1);
     }
 
@@ -752,8 +709,6 @@ class ViewTransaction extends ViewRecord
             'products',
             'vouchers',
             'shippingDetails.warehouse',
-            'midtransPaymentAttempts',
-            'paymentResponses',
             'installment',
         ]);
 
