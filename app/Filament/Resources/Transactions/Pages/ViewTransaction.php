@@ -17,14 +17,12 @@ use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\TextInput;
-use Filament\Infolists\Components\ImageEntry;
 use Filament\Infolists\Components\RepeatableEntry;
-use Filament\Infolists\Components\RepeatableEntry\TableColumn;
+use Filament\Infolists\Components\ViewEntry;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
 use Filament\Schemas\Components\Actions;
-use Filament\Schemas\Components\Flex;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Livewire as LivewireComponent;
 use Filament\Schemas\Components\Section;
@@ -124,7 +122,7 @@ class ViewTransaction extends ViewRecord
                     ->requiresConfirmation()
                     ->action(fn () => $this->transitionShipment($service, $record, $id, 'picked_up'));
             }
-            if (! $isPickup && $detail->status === 'packed') {
+            if (! $isPickup && $detail->status === 'packed' && $record->billing_status === TransactionBillingStatus::paid) {
                 $actions[] = Action::make('dispatch'.$id)
                     ->authorize(fn (): bool => TransactionResource::canEdit($record))
                     ->label('Berangkatkan · '.$label)
@@ -145,7 +143,7 @@ class ViewTransaction extends ViewRecord
 
         }
 
-        if (in_array($record->status, [TransactionStatus::delivered, TransactionStatus::picked_up], true)) {
+        if ($record->status === TransactionStatus::delivered) {
             $actions[] = Action::make('completeOrder')
                 ->authorize(fn (): bool => TransactionResource::canEdit($record))
                 ->label('Tandai pesanan selesai')
@@ -396,6 +394,7 @@ class ViewTransaction extends ViewRecord
                                             'warehouse' => $detail?->warehouse?->name ?? __('Gudang #').$warehouseId,
                                             'detail_id' => $detail?->getKey(),
                                             'shipment_status' => $detail?->status,
+                                    'shipment_dispatched_at' => $detail?->dispatched_at,
                                             'shipment_courier_code' => $detail?->courier_code,
                                             'shipment_receipt_code' => $detail?->receipt_code,
                                             'shipments' => $shipments?->values()->all() ?? [],
@@ -425,7 +424,7 @@ class ViewTransaction extends ViewRecord
                                     $documentService = app(TransactionShipmentDocumentService::class);
                                     $actions = [];
 
-                                    if (! $isPickup) {
+                            if (! $isPickup && blank(data_get($shipment, 'shipment_dispatched_at'))) {
                                         $actions[] = Action::make('saveTracking')
                                             ->authorize(fn (): bool => TransactionResource::canEdit($record))
                                             ->label('Simpan resi')
@@ -463,8 +462,9 @@ class ViewTransaction extends ViewRecord
                                             ->action(fn () => $this->transitionShipment($service, $record, $detailId, 'picked_up'));
                                     }
 
-                                    if (! $isPickup && $status === 'packed') {
+                                    if (! $isPickup && $status === 'packed' && $record->billing_status === TransactionBillingStatus::paid) {
                                         $actions[] = Action::make('dispatchShipment')
+                                            ->authorize(fn (): bool => TransactionResource::canEdit($record))
                                             ->label('Berangkatkan paket')
                                             ->color('primary')
                                             ->requiresConfirmation()
@@ -473,6 +473,7 @@ class ViewTransaction extends ViewRecord
 
                                     if (! $isPickup && $status === 'in_transit') {
                                         $actions[] = Action::make('markDelivered')
+                                            ->authorize(fn (): bool => TransactionResource::canEdit($record))
                                             ->label('Tandai terkirim')
                                             ->color('success')
                                             ->requiresConfirmation()
@@ -481,6 +482,7 @@ class ViewTransaction extends ViewRecord
 
                                     if ($isPickup && in_array($status, ['ready_for_pickup', 'picked_up'], true)) {
                                         $actions[] = Action::make('printPickupSlip')
+                                            ->authorize(fn (): bool => TransactionResource::canView($record))
                                             ->label('Cetak bukti pickup')
                                             ->icon('heroicon-o-printer')
                                             ->color('gray')
@@ -493,6 +495,7 @@ class ViewTransaction extends ViewRecord
 
                                     if (! $isPickup) {
                                         $actions[] = Action::make('printShipmentLabel')
+                                            ->authorize(fn (): bool => TransactionResource::canView($record))
                                             ->label('Cetak label pengiriman')
                                             ->icon('heroicon-o-printer')
                                             ->color('gray')
@@ -546,47 +549,24 @@ class ViewTransaction extends ViewRecord
                                     ])
                                     ->columns(['sm' => 2, 'lg' => 5])
                                     ->contained(false),
-                                RepeatableEntry::make('products')
-                                    ->label(__('admin/transaction-resource.sections.products'))
-                                    ->extraAttributes(['class' => 'transaction-product-list'])
-                                    ->placeholder(__('admin/transaction-resource.entries.not_set'))
-                                    ->table([
-                                        TableColumn::make(__('admin/transaction-resource.entries.product')),
-                                        TableColumn::make('Variant'),
-                                        TableColumn::make('Qty'),
-                                        TableColumn::make(__('admin/transaction-resource.entries.price')),
-                                        TableColumn::make(__('admin/transaction-resource.entries.total_amount')),
-                                    ])
-                                    ->schema([
-                                        Flex::make([
-                                            ImageEntry::make('product_snapshot.featured_image_url')
-                                                ->hiddenLabel()
-                                                ->defaultImageUrl(asset('images/placeholders/product-snapshot.svg'))
-                                                ->width(36)
-                                                ->height(36)
-                                                ->extraImgAttributes(['alt' => '', 'loading' => 'lazy', 'class' => 'rounded object-cover'])
-                                                ->grow(false),
-                                            TextEntry::make('display_product_name')
-                                                ->label(__('admin/transaction-resource.entries.product'))
-                                                ->hiddenLabel()
-                                                ->wrap(),
-                                        ])->dense()->verticalAlignment('center'),
-                                        TextEntry::make('display_variant_name')
-                                            ->label('Variant')
-                                            ->placeholder('-'),
-                                        TextEntry::make('quantity')
-                                            ->label('Qty'),
-                                        TextEntry::make('price')
-                                            ->label(__('admin/transaction-resource.entries.price'))
-                                            ->money('IDR'),
-                                        TextEntry::make('line_subtotal')
-                                            ->label(__('admin/transaction-resource.entries.total_amount'))
-                                            ->money('IDR')
-                                            ->formatStateUsing(fn ($state, $record): float => (float) ($record->line_subtotal ?? $record->subtotal)),
-                                    ]),
                             ])
                             ->columnSpanFull(),
+                                ViewEntry::make('products')
+                                    ->hiddenLabel()
+                                    ->view('filament.resources.transactions.entries.products-table')
+                                    ->columnSpanFull(),
                     ])->columns(2),
+
+                Section::make('Alamat Pengiriman Tujuan')
+                    ->columnSpanFull()
+                    ->icon('heroicon-o-map-pin')
+                    ->schema([
+                        TextEntry::make('address.name')->label('Nama penerima')->placeholder('-'),
+                        TextEntry::make('address.phone')->label('Telepon')->placeholder('-'),
+                        TextEntry::make('address.full_address')->label('Alamat lengkap')->placeholder('-')->columnSpanFull(),
+                        TextEntry::make('address.postal_code')->label('Kode pos')->placeholder('-'),
+                    ])
+                    ->columns(2),
 
                 Tabs::make('transactionDetails')
                     ->tabs([
@@ -655,17 +635,6 @@ class ViewTransaction extends ViewRecord
                             ]),
                     ])
                     ->columnSpanFull(),
-
-                Section::make('Alamat Pengiriman Tujuan')
-                    ->columnSpanFull()
-                    ->icon('heroicon-o-map-pin')
-                    ->schema([
-                        TextEntry::make('address.name')->label('Nama penerima')->placeholder('-'),
-                        TextEntry::make('address.phone')->label('Telepon')->placeholder('-'),
-                        TextEntry::make('address.full_address')->label('Alamat lengkap')->placeholder('-')->columnSpanFull(),
-                        TextEntry::make('address.postal_code')->label('Kode pos')->placeholder('-'),
-                    ])
-                    ->columns(2),
 
                 Section::make(__('admin/transaction-resource.sections.vouchers_applied'))
                     ->icon('heroicon-o-ticket')

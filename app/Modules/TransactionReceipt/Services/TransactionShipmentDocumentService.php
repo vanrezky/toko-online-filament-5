@@ -55,15 +55,26 @@ final class TransactionShipmentDocumentService
      */
     public function createDeliveryArchive(Collection $records): ?string
     {
-        $shipments = $records
+        $transactions = $records
             ->filter(fn ($record): bool => $record instanceof Transaction && $record->status !== TransactionStatus::cancelled)
-            ->flatMap(function (Transaction $transaction): Collection {
-                $transaction->loadMissing('shippingDetails.warehouse');
+            ->values();
+        $transactions = new \Illuminate\Database\Eloquent\Collection($transactions->all());
+        $transactions->loadMissing([
+            'shippingDetails.warehouse.village',
+            'shippingDetails.warehouse.district',
+            'shippingDetails.warehouse.province',
+            'customer',
+            'address.village',
+            'address.subDistrict',
+            'address.district',
+            'address.province',
+            'products',
+        ]);
 
-                return $transaction->shippingDetails
-                    ->reject(fn (TransactionShippingDetail $shipment): bool => $this->isPickup($shipment))
-                    ->map(fn (TransactionShippingDetail $shipment): array => [$transaction, $shipment]);
-            })
+        $shipments = $transactions
+            ->flatMap(fn (Transaction $transaction): Collection => $transaction->shippingDetails
+                ->reject(fn (TransactionShippingDetail $shipment): bool => $this->isPickup($shipment))
+                ->map(fn (TransactionShippingDetail $shipment): array => [$transaction, $shipment]))
             ->values();
 
         if ($shipments->isEmpty()) {

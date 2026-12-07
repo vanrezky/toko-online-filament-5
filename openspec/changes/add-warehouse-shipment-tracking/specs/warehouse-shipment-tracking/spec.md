@@ -14,6 +14,11 @@ The system SHALL record and progress one package per transaction and warehouse.
 - **WHEN** an admin changes tracking or progresses a package
 - **THEN** external dispatch requires tracking, store dispatch permits no tracking, pickup has no tracking and editing tracking alone leaves status unchanged
 
+#### Scenario: Dispatch waits for payment settlement
+
+- **WHEN** an admin attempts to dispatch a delivery package while the transaction billing status is not paid
+- **THEN** the dispatch action is unavailable and the shipment remains packed
+
 #### Scenario: Pickup readiness
 
 - **WHEN** the admin first confirms readiness
@@ -41,3 +46,13 @@ The system SHALL distinguish order invoices, delivery labels and collection slip
 
 - **WHEN** an admin prints a delivery label or bulk ZIP
 - **THEN** each eligible file contains only its package's current tracking, warehouse, courier and items
+
+
+### Requirement: Transaction aggregate status
+The system SHALL use a single aggregate transaction status while retaining package-level fulfillment statuses.
+
+#### Scenario: Transaction status is an aggregate
+- **WHEN** a transaction is created, delivery packages are dispatched, packages are received, or a pickup is handed over
+- **THEN** the transaction status uses only `packed`, `shipped`, `delivered`, `cancelled`, or `completed`
+- **AND** partial delivery and pickup progress remains represented by each shipment status
+- **AND** `in_transit` and `picked_up` are not transaction statuses

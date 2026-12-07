@@ -64,7 +64,6 @@ class OrderResource extends JsonResource
 
         $aggregateStatus = match (true) {
             $awaitingPickup && $parentStatus === 'shipped' => 'awaiting_pickup',
-            $parentStatus === 'in_transit' && $deliveryGroups->count() > 1 => 'partial',
             $parentStatus === 'packed' && $fulfillmentStarted && $shippingGroups->count() > 1 => 'partial',
             default => $parentStatus,
         };

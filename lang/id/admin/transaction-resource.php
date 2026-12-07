@@ -48,10 +48,8 @@ return [
 
     'status' => [
         'packed' => 'Dikemas',
-        'in_transit' => 'Dalam Pengiriman',
         'shipped' => 'Dikirim',
         'delivered' => 'Diterima',
-        'picked_up' => 'Sudah Diambil',
         'cancelled' => 'Dibatalkan',
         'completed' => 'Selesai',
     ],

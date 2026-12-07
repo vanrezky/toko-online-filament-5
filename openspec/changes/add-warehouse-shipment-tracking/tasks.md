@@ -1,4 +1,6 @@
+- [ ] Limit transaction aggregate status to packed, shipped, delivered, cancelled, and completed; keep in_transit and picked_up on warehouse shipments only.
 ## 1. Warehouse fulfillment
+- [ ] Prevent delivery dispatch until transaction billing status is paid.
 
 - [ ] Migrate data model and centralize transitions, aggregate status, notifications and reversal guards.
 - [ ] Expose warehouse tracking and progress in authenticated order props.

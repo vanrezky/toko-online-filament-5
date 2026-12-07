@@ -240,8 +240,7 @@ const statusDates = computed(() => {
 <template>
     <TemplateWrapper :shell="false" :title="t('meta.order_detail.title')">
         <PageShell>
-            <div class="container mx-auto px-4 md:px-8">
-                <div class="mx-auto max-w-5xl space-y-8">
+            <div class="container mx-auto max-w-7xl space-y-8 px-4">
                     <!-- Header -->
                     <div class="flex flex-col gap-6 border-b border-border pb-8 md:flex-row md:items-center md:justify-between">
                         <div class="space-y-2">
@@ -383,10 +382,6 @@ const statusDates = computed(() => {
                                                             <span v-if="group.warehouse_contact_name && group.warehouse_contact_phone"> • </span>
                                                             <span v-if="group.warehouse_contact_phone">{{ formatPhone(group.warehouse_contact_phone) }}</span>
                                                         </p>
-                                                    </div>
-                                                    <div class="flex shrink-0 flex-col items-end gap-2">
-                                                        <span class="rounded-full border px-2 py-1 text-[11px] font-semibold" :class="getOrderStatusColor(group.status)">{{ getOrderStatusLabel(group.status, t) }}</span>
-                                                        <p class="text-sm font-bold text-primary">{{ formatCurrency(group.price || 0) }}</p>
                                                     </div>
                                                 </div>
                                                 <div v-if="group.receipt_code" class="mt-3 flex items-center justify-between gap-3 border-t border-border/60 pt-3 text-xs text-muted-foreground">
@@ -556,7 +551,6 @@ const statusDates = computed(() => {
                             </section>
                         </div>
                     </div>
-                </div>
             </div>
         </PageShell>
 

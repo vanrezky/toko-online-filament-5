@@ -73,11 +73,24 @@ final class AccountRepository
                 'uuid',
                 'code',
                 'customer_id',
+                'customer_address_id',
                 'status',
                 'shipping_cost',
                 'cod_fee',
+                'cod',
                 'created_at',
+                'updated_at',
                 'timelimit',
+                'customer_timezone',
+                'weight',
+                'payment_method',
+                'payment_type',
+                'installment_plan_id',
+                'billing_status',
+                'billing_due_date',
+                'delivery_date',
+                'complete_date',
+                'notes',
             ]);
     }
 
@@ -94,13 +107,19 @@ final class AccountRepository
     {
         return Transaction::query()
             ->with([
+                'shippingDetails.warehouse.village',
+                'shippingDetails.warehouse.district',
+                'shippingDetails.warehouse.province',
+                'address.province',
+                'address.district',
+                'address.subDistrict',
+                'address.village',
+                'installment.installmentPlan',
+                'products.review',
+                'vouchers',
                 'products' => function (Relation $query): void {
-                    $query->select('id', 'transaction_id', 'product_id', 'quantity', 'price', 'discount', 'description');
+                    $query->select('id', 'uuid', 'transaction_id', 'product_id', 'warehouse_id', 'quantity', 'price', 'discount', 'description', 'product_name', 'product_snapshot', 'variant_name', 'variant_sku', 'product_code', 'line_subtotal');
                 },
-                'products.product' => function (Relation $query): void {
-                    $query->select('id', 'uuid', 'name', 'slug');
-                },
-                'products.product.media',
             ])
             ->where('customer_id', $customer->getKey())
             ->orderByDesc('created_at');

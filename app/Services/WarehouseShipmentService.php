@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\CourierCode;
+use App\Enums\TransactionBillingStatus;
 use App\Enums\TransactionStatus;
 use App\Jobs\SendOrderStatusChangedNotification;
 use App\Models\Transaction;
@@ -19,11 +20,11 @@ final class WarehouseShipmentService
             $detail = $order->shippingDetails()->findOrFail($detailId);
             $code = trim((string) $code);
 
-            if ($detail->isPickup() || $order->status === TransactionStatus::cancelled) {
+            if ($detail->isPickup() || $order->status === TransactionStatus::cancelled || $detail->dispatched_at) {
                 throw ValidationException::withMessages(['receipt_code' => __('Resi tidak dapat diubah untuk paket ini.')]);
             }
 
-            if (mb_strlen($code) > 255 || ($code === '' && $this->requiresTracking($detail) && $detail->dispatched_at)) {
+            if (mb_strlen($code) > 255) {
                 throw ValidationException::withMessages(['receipt_code' => __('Masukkan nomor resi yang valid, maksimal 255 karakter.')]);
             }
 
@@ -37,6 +38,10 @@ final class WarehouseShipmentService
             $order = $this->lock($order);
             $detail = $order->shippingDetails()->findOrFail($detailId);
 
+            if ($target === 'in_transit' && $order->billing_status !== TransactionBillingStatus::paid) {
+                throw ValidationException::withMessages(['billing_status' => __('Paket belum dapat diberangkatkan sebelum pembayaran atau tagihan lunas.')]);
+            }
+
             if ($detail->status === $target) {
                 return;
             }
@@ -48,7 +53,7 @@ final class WarehouseShipmentService
                 default => null,
             };
 
-            if ($target !== $next || ! in_array($order->status, [TransactionStatus::packed, TransactionStatus::in_transit, TransactionStatus::shipped], true)) {
+            if ($target !== $next || ! in_array($order->status, [TransactionStatus::packed, TransactionStatus::shipped], true)) {
                 throw ValidationException::withMessages(['status' => __('Perubahan status paket tidak tersedia.')]);
             }
 
@@ -69,14 +74,15 @@ final class WarehouseShipmentService
 
             if ($fulfilled) {
                 $order->update([
-                    'status' => $delivery->isEmpty() ? TransactionStatus::picked_up : TransactionStatus::delivered,
+                    'status' => TransactionStatus::delivered,
                     'delivery_date' => $order->delivery_date ?? now(),
                 ]);
             } elseif ($delivery->contains(fn (TransactionShippingDetail $shipment): bool => $shipment->dispatched_at !== null)) {
                 $order->update([
-                    'status' => $delivery->every(fn (TransactionShippingDetail $shipment): bool => $shipment->dispatched_at !== null)
+                    'status' => $order->status === TransactionStatus::shipped
+                        || $delivery->every(fn (TransactionShippingDetail $shipment): bool => $shipment->dispatched_at !== null)
                         ? TransactionStatus::shipped
-                        : TransactionStatus::in_transit,
+                        : TransactionStatus::packed,
                     'delivery_date' => $order->delivery_date ?? now(),
                 ]);
             }
@@ -96,7 +102,7 @@ final class WarehouseShipmentService
                 return;
             }
 
-            if (! in_array($order->status, [TransactionStatus::delivered, TransactionStatus::picked_up], true)
+            if ($order->status !== TransactionStatus::delivered
                 || $order->shippingDetails()->whereNull('fulfilled_at')->exists()
                 || ! $order->shippingDetails()->exists()) {
                 throw ValidationException::withMessages(['status' => __('Selesaikan semua paket sebelum menyelesaikan pesanan.')]);
