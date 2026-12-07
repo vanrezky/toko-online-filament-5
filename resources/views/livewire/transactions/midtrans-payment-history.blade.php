@@ -1,5 +1,5 @@
 <div class="overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700">
-    <table class="min-w-full divide-y divide-gray-200 whitespace-nowrap text-sm dark:divide-gray-700">
+    <table class="w-full min-w-full divide-y divide-gray-200 whitespace-nowrap text-sm dark:divide-gray-700">
         <thead class="bg-gray-50 dark:bg-gray-800">
             <tr>
                 <th scope="col" class="px-4 py-3 text-left font-medium text-gray-500 dark:text-gray-400">ID transaksi</th>
