@@ -34,7 +34,8 @@ class ExpireTransactionTest extends TestCase
         $cancellation = Mockery::mock(TransactionCancellationService::class);
         $cancellation->shouldReceive('cancel')
             ->once()
-            ->withArgs(fn (Transaction $candidate) => $candidate->is($transaction));
+            ->withArgs(fn (Transaction $candidate) => $candidate->is($transaction))
+            ->andReturn(true);
 
         (new ExpireTransaction($transaction->uuid))->handle($gateway, $cancellation);
     }

@@ -2,14 +2,12 @@
 
 namespace App\Models;
 
-use App\Enums\EmailTemplateCode;
 use App\Enums\TransactionBillingStatus;
 use App\Enums\TransactionStatus;
+use App\Jobs\SendOrderStatusChangedNotification;
 use App\Modules\Platform\Audit\Concerns\HasPlatformAuditMetadata;
 use App\Services\CodeGeneratorService;
-use App\Services\EmailTemplateService;
 use App\Services\ProductStatsService;
-use App\Settings\GeneralSettings;
 use App\Traits\HasUuidTrait;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -37,7 +35,6 @@ class Transaction extends Model
         'billing_due_date',
         'billing_status',
         'installment_plan_id',
-        'receipt_code',
         'delivery_date',
         'status',
         'notes',
@@ -63,7 +60,7 @@ class Transaction extends Model
         return LogOptions::defaults()
             ->useLogName('platform')
             ->logOnly([
-                'payment_type', 'payment_method', 'billing_status', 'status', 'receipt_code',
+                'payment_type', 'payment_method', 'billing_status', 'status',
                 'delivery_date', 'complete_date', 'request_cancellation', 'shipping_cost', 'cod', 'cod_fee',
             ])
             ->logOnlyDirty()
@@ -86,47 +83,15 @@ class Transaction extends Model
 
             ProductStatsService::bustProducts($transaction->products()->pluck('product_id'));
 
-            $transaction->loadMissing('customer', 'shippingDetails');
-            $customer = $transaction->customer;
-            if (! $customer?->email) {
-                return;
+            if ($transaction->status !== TransactionStatus::packed) {
+                $oldStatus = $transaction->getOriginal('status');
+
+                SendOrderStatusChangedNotification::dispatch(
+                    $transaction,
+                    $oldStatus instanceof TransactionStatus ? $oldStatus->value : (string) $oldStatus,
+                    $transaction->status->value,
+                )->afterCommit();
             }
-
-            $oldStatusRaw = $transaction->getOriginal('status');
-            $newStatusRaw = $transaction->status;
-
-            $oldStatusEnum = $oldStatusRaw instanceof TransactionStatus
-                ? $oldStatusRaw
-                : TransactionStatus::tryFrom((string) $oldStatusRaw);
-
-            $newStatusEnum = $newStatusRaw instanceof TransactionStatus
-                ? $newStatusRaw
-                : TransactionStatus::tryFrom((string) $newStatusRaw);
-
-            if (($newStatusEnum?->value ?? (string) $newStatusRaw) === TransactionStatus::packed->value) {
-                return;
-            }
-
-            $firstShipping = $transaction->shippingDetails->first();
-
-            $generalSettings = app(GeneralSettings::class);
-            $websiteName = $generalSettings?->site_name ?? config('app.name');
-
-            app(EmailTemplateService::class)->send(
-                code: EmailTemplateCode::ORDER_STATUS_CHANGED->value,
-                email: $customer->email,
-                placeholders: [
-                    'customer_name' => $customer->full_name ?? trim((string) $customer->first_name.' '.(string) $customer->last_name),
-                    'order_id' => $transaction->code ?? $transaction->uuid,
-                    'old_status' => (string) ($oldStatusEnum?->getLabel() ?? $oldStatusRaw ?? '-'),
-                    'new_status' => (string) ($newStatusEnum?->getLabel() ?? $newStatusRaw ?? '-'),
-                    'tracking_number' => (string) ($transaction->receipt_code ?? ''),
-                    'courier_name' => (string) ($firstShipping?->courier_name ?? ''),
-                    'website_name' => (string) $websiteName,
-                ],
-                queue: true,
-                queuePriority: 'default',
-            );
         });
     }
 
@@ -205,6 +170,13 @@ class Transaction extends Model
     public function address(): BelongsTo
     {
         return $this->belongsTo(CustomerAddress::class, 'customer_address_id');
+    }
+
+    public function canCancelWholeOrder(): bool
+    {
+        return $this->status === TransactionStatus::packed
+            && ! $this->shippingDetails()->where(fn (Builder $query) => $query
+                ->whereNotNull('dispatched_at')->orWhereNotNull('fulfilled_at'))->exists();
     }
 
     public function shippingDetails(): HasMany

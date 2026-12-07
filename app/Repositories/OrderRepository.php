@@ -18,6 +18,9 @@ final class OrderRepository
     {
         return Transaction::query()
             ->with([
+                'shippingDetails.warehouse',
+                'products.review',
+                'vouchers',
                 'products' => function (Relation $query): void {
                     $query->select(
                         'id', 'uuid', 'transaction_id', 'product_id', 'warehouse_id',
@@ -27,9 +30,29 @@ final class OrderRepository
                 },
             ])
             ->where('customer_id', $customer->getKey())
-            ->when($status !== 'all', fn (Builder $query): Builder => $query->where('status', $status))
+            ->when($status !== 'all', function (Builder $query) use ($status): void {
+                $pickedUp = fn (Builder $packages) => $packages->where('status', 'picked_up');
+                $pickupPending = fn (Builder $packages) => $packages
+                    ->whereRaw('LOWER(courier_code) = ?', [CourierCode::PICKUP->value])
+                    ->where('status', '!=', 'picked_up');
+                $deliveryPending = fn (Builder $packages) => $packages
+                    ->whereRaw('LOWER(courier_code) != ?', [CourierCode::PICKUP->value])
+                    ->where('status', '!=', 'delivered');
+
+                match ($status) {
+                    'packed' => $query->where('status', 'packed')->whereDoesntHave('shippingDetails', $pickedUp),
+                    'in_transit' => $query->where(fn (Builder $orders) => $orders
+                        ->where('status', 'in_transit')
+                        ->orWhere(fn (Builder $orders) => $orders->where('status', 'packed')->whereHas('shippingDetails', $pickedUp))
+                        ->orWhere(fn (Builder $orders) => $orders->where('status', 'shipped')
+                            ->whereHas('shippingDetails', $pickupPending)->whereDoesntHave('shippingDetails', $deliveryPending))),
+                    'shipped' => $query->where('status', 'shipped')->where(fn (Builder $orders) => $orders
+                        ->whereDoesntHave('shippingDetails', $pickupPending)->orWhereHas('shippingDetails', $deliveryPending)),
+                    default => $query->where('status', $status),
+                };
+            })
             ->latest()
-            ->paginate($perPage, ['id', 'uuid', 'code', 'customer_id', 'status', 'billing_status', 'shipping_cost', 'cod_fee', 'created_at', 'timelimit'])
+            ->paginate($perPage, ['id', 'uuid', 'code', 'customer_id', 'status', 'billing_status', 'payment_method', 'shipping_cost', 'cod_fee', 'created_at', 'timelimit'])
             ->withQueryString();
     }
 

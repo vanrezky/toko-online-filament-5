@@ -958,22 +958,22 @@
             "payment_deadline": "Batas waktu pembayaran",
             "payment_countdown": "Sisa waktu: {time}",
             "payment_deadline_passed": "Batas waktu pembayaran telah lewat",
-        "payment_status_label": "Status:",
-        "billing_status_label": "Status Pembayaran",
-        "billing_status": {
-            "not_applicable": "Tidak Berlaku",
-            "pending": "Menunggu Pembayaran",
-            "submitted": "Diajukan",
-            "paid": "Lunas",
-            "failed": "Gagal",
-            "cancelled": "Dibatalkan"
-        },
+            "payment_status_label": "Status:",
+            "billing_status_label": "Status Pembayaran",
+            "billing_status": {
+                "not_applicable": "Tidak Berlaku",
+                "pending": "Menunggu Pembayaran",
+                "submitted": "Diajukan",
+                "paid": "Lunas",
+                "failed": "Gagal",
+                "cancelled": "Dibatalkan"
+            },
             "monthly_amount": "Angsuran per Bulan",
             "summary_title": "Ringkasan Pesanan",
             "subtotal": "Subtotal",
             "shipping": "Pengiriman",
             "discount": "Diskon",
-            "total": "Total",
+            "total": "Total Belanja",
             "expired": "Pesanan ini sudah kedaluwarsa",
             "awaiting_payment": "Menunggu Pembayaran",
             "create_new": "Silakan buat pesanan baru",
@@ -990,7 +990,10 @@
                 "delivered": "Diterima",
                 "completed": "Selesai",
                 "rejected": "Ditolak",
-                "cancelled": "Dibatalkan"
+                "cancelled": "Dibatalkan",
+                "ready_for_pickup": "Siap Diambil",
+                "awaiting_pickup": "Menunggu Pengambilan",
+                "partial": "Sebagian Dikirim (Multi-Gudang)"
             },
             "payment_method": "Metode Pembayaran",
             "cancel": "Batalkan Pesanan",
@@ -1012,6 +1015,23 @@
                 "anonymous": "Tampilkan sebagai anonim",
                 "submit": "Kirim",
                 "close": "Tutup"
+            },
+            "multi_warehouse": "Multi-Gudang",
+            "tracking_title": "Lacak Paket",
+            "tracking_description": "Pantau progres setiap paket dari gudang.",
+            "copy_tracking": "Salin",
+            "copy_tracking_failed": "Nomor resi gagal disalin.",
+            "tracking_copied": "Nomor resi disalin.",
+            "ready_at": "Siap pada",
+            "dispatched_at": "Dikirim pada",
+            "fulfilled_at": "Selesai pada",
+            "close_tracking": "Tutup pelacakan paket",
+            "actions": {
+                "track_package": "Lacak Paket",
+                "details": "Detail Pesanan",
+                "contact_seller": "Tanya Penjual",
+                "buy_again": "Beli Lagi",
+                "pay_now": "Bayar Sekarang"
             }
         }
     }

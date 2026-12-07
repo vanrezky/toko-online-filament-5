@@ -89,7 +89,7 @@ class EmailTemplateSeeder extends Seeder
                 'header_title' => 'Update Status Order',
                 'header_gradient' => '#4F46E5 0%, #7C3AED 100%',
                 'body' => $this->getOrderStatusChangedContent(),
-                'placeholders' => ['customer_name', 'order_id', 'old_status', 'new_status', 'tracking_number', 'courier_name', 'website_name'],
+                'placeholders' => ['customer_name', 'order_id', 'old_status', 'new_status', 'tracking_number', 'courier_name', 'order_url', 'website_name'],
                 'is_active' => true,
                 'is_default' => true,
                 'send_to_admin' => true,
@@ -215,6 +215,9 @@ class EmailTemplateSeeder extends Seeder
                     <span class="status-badge status-new">{{new_status}}</span>
                 </p>
             </div>
+            <p><strong>Kurir:</strong> {{courier_name}}</p>
+            <p><strong>Resi:</strong> {{tracking_number}}</p>
+            <p><a href="{{order_url}}" class="email-button">Lihat Detail Pesanan</a></p>
             <p class="text-center mt-6">Terima kasih telah berbelanja di <strong>{{website_name}}</strong>!</p>';
     }
 }

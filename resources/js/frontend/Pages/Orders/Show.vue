@@ -1,4 +1,5 @@
 <script setup>
+import ShipmentTrackingDialog from "./ShipmentTrackingDialog.vue";
 import Button from "@frontend/components/UI/Button.vue";
 import { computed, getCurrentInstance, onMounted, onUnmounted, reactive, ref } from "vue";
 import { Link, router } from "@inertiajs/vue3";
@@ -23,6 +24,7 @@ const { t, locale } = useI18n();
 const { proxy } = getCurrentInstance();
 const reviewForms = reactive({});
 const reviewDialogOpen = ref(false);
+const trackingDialogOpen = ref(false);
 const isStartingPayment = ref(false);
 const now = ref(Date.now());
 let countdownTimer;
@@ -114,6 +116,16 @@ const deliveryCouriers = computed(() => {
         .join(', ');
 });
 
+const trackingGroups = computed(() => props.order.shipping_groups || []);
+
+const copyTracking = async (tracking) => {
+    if (!tracking || !navigator.clipboard) return;
+    await navigator.clipboard.writeText(tracking);
+    toast.success(t('labels.order.tracking_copied'));
+};
+
+const canCancelOrder = computed(() => props.order.status === 'packed' && !props.order.fulfillment_started);
+
 const getPaymentLabel = () => {
     return getOrderPaymentLabel(props.order, t);
 };
@@ -138,6 +150,7 @@ const paymentCountdown = computed(() => {
 });
 
 onMounted(() => {
+    if (new URLSearchParams(window.location.search).get("review") === "1" && props.order.status === "completed" && reviewableProducts.value.length) openReviewDialog();
     countdownTimer = window.setInterval(() => {
         now.value = Date.now();
         if (isPaymentExpired.value) {
@@ -242,7 +255,10 @@ const statusDates = computed(() => {
                             <h1 class="text-2xl font-bold text-foreground">{{ t("labels.order.order_number", { id: order.code }) }}</h1>
                             <p class="text-sm text-muted-foreground">{{ formatDate(order.created_at, dateTimeFormat) }}</p>
                         </div>
-                        <div class="flex items-center gap-4">
+                        <div class="flex flex-wrap items-center justify-end gap-3">
+                            <Button v-if="trackingGroups.length" type="button" class="rounded-lg border border-primary/30 bg-primary/10 px-4 py-2 text-sm font-semibold text-primary" @click="trackingDialogOpen = true">
+                                {{ t('labels.order.actions.track_package') }}
+                            </Button>
                             <span class="rounded-full border px-6 py-2 text-sm font-semibold" :class="getOrderStatusColor(order.status)">
                                 {{ getOrderStatusLabel(order.status, t) }}
                             </span>
@@ -308,6 +324,7 @@ const statusDates = computed(() => {
                                     {{ t('labels.order.payment_actions.resume') }}
                                 </Button>
                                 <Button
+                                    v-if="canCancelOrder"
                                     @click="cancelOrder"
                                     class="w-full rounded-xl border border-destructive/30 bg-destructive/10 py-3 text-sm font-semibold text-destructive transition-all hover:bg-destructive/15 hover:text-destructive active:scale-[0.98]"
                                 >
@@ -347,11 +364,6 @@ const statusDates = computed(() => {
                                         </div>
 
                                     <div class="space-y-3">
-                                            <div v-if="order.receipt_code" class="text-sm text-muted-foreground">
-                                                <span class="font-semibold text-foreground">{{ t('labels.order.tracking_number') }}:</span>
-                                                {{ order.receipt_code }}
-                                            </div>
-
                                             <div v-if="deliveryCouriers" class="text-sm text-muted-foreground">
                                                 <span class="font-semibold text-foreground">{{ t('labels.order.shipping_method') }}:</span>
                                                 {{ deliveryCouriers }}
@@ -372,7 +384,14 @@ const statusDates = computed(() => {
                                                             <span v-if="group.warehouse_contact_phone">{{ formatPhone(group.warehouse_contact_phone) }}</span>
                                                         </p>
                                                     </div>
-                                                    <p class="text-sm font-bold text-primary">{{ formatCurrency(group.price || 0) }}</p>
+                                                    <div class="flex shrink-0 flex-col items-end gap-2">
+                                                        <span class="rounded-full border px-2 py-1 text-[11px] font-semibold" :class="getOrderStatusColor(group.status)">{{ getOrderStatusLabel(group.status, t) }}</span>
+                                                        <p class="text-sm font-bold text-primary">{{ formatCurrency(group.price || 0) }}</p>
+                                                    </div>
+                                                </div>
+                                                <div v-if="group.receipt_code" class="mt-3 flex items-center justify-between gap-3 border-t border-border/60 pt-3 text-xs text-muted-foreground">
+                                                    <span><span class="font-semibold text-foreground">{{ t('labels.order.tracking_number') }}:</span> {{ group.receipt_code }}</span>
+                                                    <Button type="button" class="rounded-md border border-border px-2 py-1 text-xs" @click="copyTracking(group.receipt_code)">{{ t('labels.order.copy_tracking') }}</Button>
                                                 </div>
                                             </div>
                                         </div>
@@ -407,8 +426,9 @@ const statusDates = computed(() => {
                                         :key="group.warehouse_id"
                                         class="rounded-lg bg-primary/10 p-4"
                                     >
-                                        <div class="mb-2 text-sm font-semibold text-primary">
-                                            📍 {{ group.warehouse_name }}
+                                        <div class="mb-2 flex items-center justify-between gap-3 text-sm font-semibold text-primary">
+                                            <span>📍 {{ group.warehouse_name }}</span>
+                                            <span class="rounded-full border border-primary/20 px-2 py-1 text-[11px]" :class="getOrderStatusColor(group.status)">{{ getOrderStatusLabel(group.status, t) }}</span>
                                         </div>
                                         <div class="text-sm text-muted-foreground">{{ group.warehouse_address }}</div>
                                         <div v-if="group.courier_name || group.courier_code" class="mt-2 text-xs text-muted-foreground">
@@ -539,6 +559,8 @@ const statusDates = computed(() => {
                 </div>
             </div>
         </PageShell>
+
+        <ShipmentTrackingDialog v-model="trackingDialogOpen" :groups="trackingGroups" :date-format="dateTimeFormat" />
 
         <div v-if="reviewDialogOpen" class="fixed inset-0 z-50 flex items-end bg-foreground/50 p-0 sm:items-center sm:p-6" @click.self="reviewDialogOpen = false">
             <form @submit.prevent="submitReviews" class="max-h-[90vh] w-full overflow-y-auto rounded-t-2xl bg-background p-6 shadow-2xl sm:mx-auto sm:max-w-2xl sm:rounded-2xl md:p-8">

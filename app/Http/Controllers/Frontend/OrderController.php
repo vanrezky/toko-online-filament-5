@@ -108,6 +108,22 @@ final class OrderController extends Controller
             ->with('success', 'Pesanan berhasil dibatalkan.');
     }
 
+    public function reorder(Transaction $transaction): RedirectResponse
+    {
+        $this->ensureOwner($transaction);
+        $result = $this->orderService->reorder($this->customer(), $transaction);
+
+        if ($result['added'] === 0) {
+            return back()->with('error', 'Tidak ada produk dari pesanan ini yang masih dapat dibeli.');
+        }
+
+        $message = $result['skipped'] > 0
+            ? sprintf('%d produk ditambahkan. %d produk tidak tersedia.', $result['added'], $result['skipped'])
+            : sprintf('%d produk ditambahkan ke keranjang.', $result['added']);
+
+        return redirect()->route('frontend.cart')->with('success', $message);
+    }
+
     private function ensureOwner(Transaction $transaction): void
     {
         abort_unless($transaction->customer_id === Auth::guard('customer')->id(), 403);

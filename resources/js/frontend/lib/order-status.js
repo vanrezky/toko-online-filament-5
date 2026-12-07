@@ -7,8 +7,20 @@ const ORDER_STATUS_CONFIG = {
         labelKey: "labels.order.status.packed",
         colorClass: "text-muted-foreground bg-secondary border-border",
     },
+    ready_for_pickup: {
+        labelKey: "labels.order.status.ready_for_pickup",
+        colorClass: "text-accent-foreground bg-accent/10 border-accent/30",
+    },
     in_transit: {
         labelKey: "labels.order.status.in_transit",
+        colorClass: "text-primary bg-primary/10 border-primary/20",
+    },
+    awaiting_pickup: {
+        labelKey: "labels.order.status.awaiting_pickup",
+        colorClass: "text-accent-foreground bg-accent/10 border-accent/30",
+    },
+    partial: {
+        labelKey: "labels.order.status.partial",
         colorClass: "text-primary bg-primary/10 border-primary/20",
     },
     shipped: {

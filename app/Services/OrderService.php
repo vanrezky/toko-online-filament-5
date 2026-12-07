@@ -13,15 +13,18 @@ use App\Repositories\OrderRepository;
 use App\Services\Gateways\DTOs\PaymentResponse;
 use App\Services\Gateways\DTOs\PaymentStatus;
 use App\Services\Gateways\MidtransGateway;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 final class OrderService
 {
     public function __construct(
         private readonly OrderRepository $orderRepository,
+        private readonly CartService $cartService,
         private readonly PaymentGatewayService $paymentGatewayService,
         private readonly TransactionCancellationService $transactionCancellationService,
     ) {}
@@ -203,8 +206,46 @@ final class OrderService
     public function cancel(Transaction $transaction): void
     {
         DB::transaction(function () use ($transaction): void {
-            $this->transactionCancellationService->cancel($transaction);
+            if (! $this->transactionCancellationService->cancel($transaction)) {
+                throw ValidationException::withMessages(['order' => __('Pesanan ini tidak dapat dibatalkan.')]);
+            }
+
             $this->orderRepository->cancelInstallment($transaction);
         });
+    }
+
+    /** @return array{added: int, skipped: int} */
+    public function reorder(Customer $customer, Transaction $transaction): array
+    {
+        $transaction->load(['products.product', 'products.productVariant']);
+        $added = 0;
+        $skipped = 0;
+
+        foreach ($transaction->products as $item) {
+            $product = $item->product;
+            $variant = $item->productVariant;
+            $wasVariant = $item->product_variant_id !== null
+                || filled($item->display_variant_name)
+                || filled($item->variant_sku);
+
+            if (! $product?->is_active || ($wasVariant && ! $variant)) {
+                $skipped++;
+                continue;
+            }
+
+            try {
+                $this->cartService->addItem(
+                    $customer,
+                    (string) $product->uuid,
+                    $variant?->uuid,
+                    max(1, (int) $item->quantity),
+                );
+                $added++;
+            } catch (ModelNotFoundException | ValidationException) {
+                $skipped++;
+            }
+        }
+
+        return compact('added', 'skipped');
     }
 }

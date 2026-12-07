@@ -181,7 +181,7 @@ final class CheckoutService
         }
 
         $cartHash = md5($cart->items->sortBy('id')->map(
-            fn (CartItem $item): string => $item->product_id.'-'.($item->product_variant_id ?? '0').'-'.$item->quantity.'-'.$item->price,
+            fn (CartItem $item): string => $item->product_id.'-'.($item->product_variant_id ?? '0').'-'.$item->quantity.'-'.$item->price.'-'.($item->product->warehouse_id ?? '0'),
         )->implode('|'));
 
         $shippingCostsVersion = (int) Cache::get('shipping_costs_version', 1);
@@ -325,7 +325,7 @@ final class CheckoutService
             ->sort()
             ->values();
 
-        if ($cartWarehouseIds->all() !== $shippingWarehouseIds->all()) {
+        if ($cartWarehouseIds->contains('0') || $cartWarehouseIds->all() !== $shippingWarehouseIds->all()) {
             throw new CheckoutException('shipping_methods_mismatch');
         }
 
@@ -416,6 +416,15 @@ final class CheckoutService
                 throw new CheckoutException('stock_unavailable');
             }
             $this->scopeCartItems($lockedCart, $cartItemUuids);
+
+            $lockedWarehouseIds = $lockedCart->items
+                ->map(fn (CartItem $item): int => (int) $item->product->warehouse_id)
+                ->unique()->sort()->values()->all();
+            $shipmentWarehouseIds = collect($shippingDetails)->pluck('warehouse_id')->map(fn ($id): int => (int) $id)->sort()->values()->all();
+
+            if ($lockedWarehouseIds !== $shipmentWarehouseIds) {
+                throw new CheckoutException('shipping_methods_mismatch');
+            }
 
             // Recalculate while product_flashsales rows are locked. This is the final authority.
             $resolvedCartItems = $this->flashsalePricingService->resolveCart($lockedCart, true);
@@ -519,7 +528,7 @@ final class CheckoutService
                     'variant_name' => $variant?->variant_name,
                     'variant_sku' => $variant?->sku,
                     'weight_snapshot' => $variant?->weight ?: $product->weight,
-                    'warehouse_id' => $item->product->warehouse_id ?: 1,
+                    'warehouse_id' => $item->product->warehouse_id,
                     'quantity' => $item->quantity,
                     'price' => $roundedLine['price'],
                     'discount' => $roundedLine['discount'],
